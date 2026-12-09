@@ -2803,6 +2803,17 @@ function App() {
                 activeReleaseBook?.provider === 'manual'
               }
               isRequestMode={isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'}
+              isBrowseFulfilMode={isBrowseFulfilMode}
+              keepOpenAfterDownload={
+                fulfillingRequest?.contentType === 'both' &&
+                (fulfillingRequest.fulfilledSides?.length ?? 0) < 2
+              }
+              fulfilBoth={fulfillingRequest?.contentType === 'both'}
+              fulfilPhase={fulfillingRequest?.phase}
+              fulfilledSides={fulfillingRequest?.fulfilledSides}
+              onFulfilPhaseChange={(ct) =>
+                setFulfillingRequest((f) => (f ? { ...f, phase: ct } : f))
+              }
               showReleaseSourceLinks={config?.show_release_source_links !== false}
               onShowToast={showToast}
               combinedMode={

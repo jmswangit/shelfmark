@@ -172,6 +172,12 @@ interface ReleaseModalProps {
   onSearchSeries?: (seriesName: string, seriesId?: string) => void; // Callback to search for series
   defaultShowManualQuery?: boolean;
   isRequestMode?: boolean;
+  isBrowseFulfilMode?: boolean;
+  keepOpenAfterDownload?: boolean;
+  fulfilBoth?: boolean;
+  fulfilPhase?: ContentType;
+  fulfilledSides?: ContentType[];
+  onFulfilPhaseChange?: (contentType: ContentType) => void;
   showReleaseSourceLinks?: boolean;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   // Combined mode (ebook + audiobook in one transaction)
@@ -771,6 +777,12 @@ const ReleaseModalSession = ({
   onSearchSeries,
   defaultShowManualQuery = false,
   isRequestMode = false,
+  isBrowseFulfilMode = false,
+  keepOpenAfterDownload = false,
+  fulfilBoth = false,
+  fulfilPhase,
+  fulfilledSides,
+  onFulfilPhaseChange,
   showReleaseSourceLinks = true,
   onShowToast,
   combinedMode = null,
@@ -819,6 +831,11 @@ const ReleaseModalSession = ({
   const onCombinedClearSelection = combinedMode?.onClearSelection;
 
   const handleClose = onClose;
+  const closeAfterDownload = useCallback(() => {
+    if (!keepOpenAfterDownload) {
+      handleClose();
+    }
+  }, [handleClose, keepOpenAfterDownload]);
 
   const {
     sourcesLoading,
@@ -1228,7 +1245,7 @@ const ReleaseModalSession = ({
       if (mode === 'blocked' || mode === 'request_book') {
         return { text: 'Unavailable', state: 'blocked' };
       }
-      return { text: 'Download', state: 'download' };
+      return { text: isBrowseFulfilMode ? 'Fulfil' : 'Download', state: 'download' };
     },
     [currentStatus, getReleaseActionMode],
   );
@@ -1294,7 +1311,7 @@ const ReleaseModalSession = ({
           );
         }
         await onDownload(book, release, contentType, multiBook ? { multiBook: true } : {});
-        handleClose();
+        closeAfterDownload();
         return;
       }
       if (mode === 'request_release') {
@@ -1325,7 +1342,7 @@ const ReleaseModalSession = ({
       setPackSubmitting(true);
       try {
         await onDownload(book, formatReview.release, contentType, { ignoredFiles });
-        handleClose();
+        closeAfterDownload();
       } finally {
         setPackSubmitting(false);
       }
@@ -1347,7 +1364,7 @@ const ReleaseModalSession = ({
           contentType,
           books ? { multiBook: true, bookPlan: toBookPlanPayload(books), ignoredFiles } : {},
         );
-        handleClose();
+        closeAfterDownload();
       } finally {
         setPackSubmitting(false);
       }
@@ -1550,6 +1567,29 @@ const ReleaseModalSession = ({
                 </p>
               )}
             </div>
+            {fulfilBoth && (
+              <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Format">
+                {(['ebook', 'audiobook'] as ContentType[]).map((ct) => {
+                  const done = fulfilledSides?.includes(ct);
+                  const active = (fulfilPhase ?? 'ebook') === ct;
+                  return (
+                    <button
+                      key={ct}
+                      type="button"
+                      onClick={() => onFulfilPhaseChange?.(ct)}
+                      className={`rounded px-2 py-1 text-xs font-medium ${
+                        active
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
+                      }`}
+                    >
+                      {done ? '✓ ' : ''}
+                      {ct === 'ebook' ? 'Ebook' : 'Audiobook'}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
