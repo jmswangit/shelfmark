@@ -105,6 +105,34 @@ def test_paired_state_blocks_then_releases_as_both_sides_land(tmp_path, monkeypa
     assert ready is True
 
 
+def test_pair_matched_by_request_id_outside_the_time_window(monkeypatch):
+    ebook_task = SimpleNamespace(
+        task_id="eb-1",
+        request_id=42,
+        user_id=7,
+        title="Pairing Book",
+        author="Pair Author",
+        content_type="ebook",
+        added_time=1000.0,
+    )
+    audiobook_task = SimpleNamespace(
+        task_id="ab-1",
+        request_id=42,
+        user_id=7,
+        title="Pairing Book",
+        author="Pair Author",
+        content_type="audiobook",
+        added_time=1000.0 + 86400.0,
+    )
+    monkeypatch.setattr(
+        orchestrator.book_queue,
+        "get_status",
+        lambda: {"queued": {"ab-1": audiobook_task}},
+    )
+
+    assert orchestrator._find_audiobook_pair(ebook_task) is audiobook_task
+
+
 def test_deferral_requeues_task_instead_of_blocking(tmp_path, monkeypatch):
     _db, user, req = _setup_pending_both(tmp_path, monkeypatch)
     task = SimpleNamespace(

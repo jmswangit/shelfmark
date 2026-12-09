@@ -848,6 +848,12 @@ def _find_audiobook_pair(task: DownloadTask) -> DownloadTask | None:
             if delta <= _EBOOK_PAIR_WINDOW_SECONDS and delta < best_delta:
                 best = other
                 best_delta = delta
+            elif getattr(task, "request_id", None) is not None and getattr(
+                other, "request_id", None
+            ) == getattr(task, "request_id", None):
+                # Same both-format request: paired however long ago the
+                # ebook side was fulfilled (e.g. app closed between sides).
+                return other
     return best
 
 
