@@ -464,6 +464,22 @@ class DownloadHistoryService:
         finally:
             conn.close()
 
+    def list_completed_request_sides(self) -> set[tuple[int, str]]:
+        """(request_id, content_type) pairs with a finished download.
+
+        A both-format request has one download per format, so completion
+        must be judged per side, not per request.
+        """
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT request_id, content_type FROM download_history "
+                "WHERE request_id IS NOT NULL AND final_status = 'complete'"
+            ).fetchall()
+            return {(int(row["request_id"]), str(row["content_type"] or "")) for row in rows}
+        finally:
+            conn.close()
+
     def list_request_ids(self) -> set[int]:
         """Return the id of every request that has at least one download row."""
         conn = self._connect()

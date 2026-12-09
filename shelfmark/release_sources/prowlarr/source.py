@@ -704,6 +704,13 @@ def _prowlarr_result_to_release(
 
     # Few indexers send a Torznab bitrate; MyAnonamouse's comes from MAM enrichment instead.
     torznab_attrs = result.get("torznabAttrs")
+    # Prowlarr's MAM indexer drops the narrator, but indexers that do send a
+    # Torznab narrator attribute surface it here (enrichment overwrites it).
+    torznab_narrator = (
+        normalize_optional_text(torznab_attrs.get("narrator"))
+        if isinstance(torznab_attrs, dict)
+        else None
+    )
     bitrate_kbps = (
         _parse_torznab_bitrate(torznab_attrs.get("bitrate"))
         if isinstance(torznab_attrs, dict)
@@ -760,6 +767,7 @@ def _prowlarr_result_to_release(
             "unrecognized_formats": unrecognized_formats or None,
             "bitrate": f"{bitrate_kbps} Kbps" if bitrate_kbps else None,
             "bitrate_value": bitrate_kbps,
+            "narrator": torznab_narrator,
             # Raw torznab attributes for rich tooltips (enriched indexers)
             "torznab_attrs": torznab_attrs,
         },
@@ -870,11 +878,25 @@ class ProwlarrSource(ReleaseSource):
             except _PROWLARR_SOURCE_ERRORS as e:
                 logger.warning("Failed to fetch indexer list for column config: %s", e)
 
-        # Series/narrator/bitrate only exist once MAM enrichment has a session ID;
-        # without it they would be empty for every row. The show/hide toggles and the
+        # Series/bitrate only exist once MAM enrichment has a session ID; without
+        # it they would be empty for every row. The narrator column is always
+        # offered for audiobooks: MAM enrichment fills it when a session ID is
+        # set, other indexers may send a Torznab narrator attribute, and rows
+        # without either stay blank. The show/hide toggles and the
         # audiobook-only gates are applied later by apply_column_visibility().
-        mam_columns: list[ColumnSchema] = []
-        mam_tracks = ""
+        narrator_column = ColumnSchema(
+            key="extra.narrator",
+            label="Narrator",
+            render_type=ColumnRenderType.TEXT,
+            align=ColumnAlign.LEFT,
+            width="minmax(90px, 1fr)",
+            hide_mobile=False,
+            fallback="",
+            setting_key="SHOW_NARRATOR_COLUMN",
+            content_types=("audiobook",),
+        )
+        mam_columns: list[ColumnSchema] = [narrator_column]
+        mam_tracks = " minmax(90px,1fr)"
         mam_bitrate_columns: list[ColumnSchema] = []
         mam_bitrate_track = ""
         if _get_mam_session_id():
@@ -889,17 +911,7 @@ class ProwlarrSource(ReleaseSource):
                     fallback="",
                     setting_key="SHOW_SERIES_COLUMN",
                 ),
-                ColumnSchema(
-                    key="extra.narrator",
-                    label="Narrator",
-                    render_type=ColumnRenderType.TEXT,
-                    align=ColumnAlign.LEFT,
-                    width="minmax(90px, 1fr)",
-                    hide_mobile=False,
-                    fallback="",
-                    setting_key="SHOW_NARRATOR_COLUMN",
-                    content_types=("audiobook",),
-                ),
+                narrator_column,
             ]
             mam_tracks = " minmax(90px,1fr) minmax(90px,1fr)"
             mam_bitrate_columns = [
@@ -964,6 +976,17 @@ class ProwlarrSource(ReleaseSource):
                     uppercase=True,
                     fallback="",
                 ),
+                ColumnSchema(
+                    key="extra.files",
+                    label="Files",
+                    render_type=ColumnRenderType.NUMBER,
+                    align=ColumnAlign.CENTER,
+                    width="56px",
+                    hide_mobile=True,
+                    fallback="",
+                    sortable=True,
+                    sort_key="extra.files",
+                ),
                 *mam_bitrate_columns,
                 ColumnSchema(
                     key="size",
@@ -985,7 +1008,7 @@ class ProwlarrSource(ReleaseSource):
                 ),
             ],
             grid_template=(
-                f"minmax(0,2fr){mam_tracks} minmax(140px,1fr) 50px 50px 90px"
+                f"minmax(0,2fr){mam_tracks} minmax(140px,1fr) 50px 50px 90px 56px"
                 f"{mam_bitrate_track} 80px"
             ),
             leading_cell=LeadingCellConfig(

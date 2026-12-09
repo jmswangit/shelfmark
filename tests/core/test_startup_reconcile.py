@@ -33,10 +33,19 @@ def _stamp(hours_ago: float) -> str:
     return (NOW - timedelta(hours=hours_ago)).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _request(user_db, user_id, *, state="queued", status="fulfilled", hours_ago=1.0):
+def _request(
+    user_db,
+    user_id,
+    *,
+    state="queued",
+    status="fulfilled",
+    hours_ago=1.0,
+    content_type="audiobook",
+    release_data=None,
+):
     row = user_db.create_request(
         user_id=user_id,
-        content_type="audiobook",
+        content_type=content_type,
         request_level="book",
         policy_mode="request_book",
         book_data={"title": "T", "author": "A", "provider": "hardcover", "provider_id": "1"},
@@ -46,7 +55,7 @@ def _request(user_db, user_id, *, state="queued", status="fulfilled", hours_ago=
         status=status,
         delivery_state=state,
         delivery_updated_at=(NOW - timedelta(hours=hours_ago)).isoformat(timespec="seconds"),
-        release_data={"source": "audiobookbay", "source_id": "rel-1"},
+        release_data=release_data or {"source": "audiobookbay", "source_id": "rel-1"},
     )
 
 
@@ -60,6 +69,7 @@ def _download(
     hours_ago=1.0,
     final_status="active",
     retry_payload=None,
+    content_type="audiobook",
 ):
     history.record_download(
         task_id=task_id,
@@ -73,7 +83,7 @@ def _download(
         file_format=None,
         size=None,
         preview=None,
-        content_type="audiobook",
+        content_type=content_type,
         downloads=None,
         origin="requested" if request_id else "direct",
         retry_payload=retry_payload,
@@ -299,6 +309,81 @@ def test_an_old_row_of_an_undelivered_request_is_still_left_alone(db):
 
     assert _run(user_db, history) == {"marked": 0, "reopened": 0}
     assert history.get_by_task_id("old")["final_status"] == "active"
+
+
+def _both_request(user_db, user_id):
+    return _request(
+        user_db,
+        user_id,
+        state="downloading",
+        content_type="both",
+        release_data={
+            "ebook": {"source": "prowlarr", "source_id": "eb-1"},
+            "audiobook": {"source": "prowlarr", "source_id": "ab-1"},
+        },
+    )
+
+
+def test_both_request_completed_side_does_not_supersede_the_other_side(db):
+    user_db, history, path = db
+    user = user_db.create_user(username="reader", role="user")
+    request = _both_request(user_db, user["id"])
+    _download(
+        history,
+        path,
+        task_id="ab-done",
+        user_id=user["id"],
+        request_id=request["id"],
+        final_status="complete",
+        content_type="audiobook",
+    )
+    _download(
+        history,
+        path,
+        task_id="eb-active",
+        user_id=user["id"],
+        request_id=request["id"],
+        content_type="ebook",
+    )
+
+    assert _run(user_db, history) == {"marked": 1, "reopened": 0}
+
+    row = history.get_by_task_id("eb-active")
+    assert row["final_status"] == "error"
+    assert row["status_message"] == startup_reconcile.INTERRUPTED_MESSAGE
+    # The request stays fulfilled so the ebook side can be re-fulfilled.
+    stored = user_db.get_request(request["id"])
+    assert stored["status"] == "fulfilled"
+    assert stored["delivery_state"] == "downloading"
+
+
+def test_both_request_same_side_completion_supersedes_the_stale_row(db):
+    user_db, history, path = db
+    user = user_db.create_user(username="reader", role="user")
+    request = _both_request(user_db, user["id"])
+    _download(
+        history,
+        path,
+        task_id="eb-done",
+        user_id=user["id"],
+        request_id=request["id"],
+        final_status="complete",
+        content_type="ebook",
+    )
+    _download(
+        history,
+        path,
+        task_id="eb-active",
+        user_id=user["id"],
+        request_id=request["id"],
+        content_type="ebook",
+    )
+
+    assert _run(user_db, history) == {"marked": 1, "reopened": 0}
+
+    row = history.get_by_task_id("eb-active")
+    assert row["final_status"] == "cancelled"
+    assert row["status_message"] == startup_reconcile.SUPERSEDED_MESSAGE
 
 
 @pytest.mark.parametrize("state", ["queued", "resolving", "locating", "downloading"])

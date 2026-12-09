@@ -3,7 +3,12 @@
 from types import SimpleNamespace
 
 from shelfmark.core.user_db import UserDB
-from shelfmark.download.orchestrator import _pending_audiobook_request_row
+from shelfmark.download import orchestrator
+from shelfmark.download.orchestrator import (
+    _defer_ebook_for_paired_audiobook,
+    _paired_audiobook_state,
+    _pending_audiobook_request_row,
+)
 
 
 def _setup_pending_both(tmp_path, monkeypatch):
@@ -30,7 +35,9 @@ def _setup_pending_both(tmp_path, monkeypatch):
     return db, user, req
 
 
-def test_pending_both_request_blocks_ebook_import_until_audiobook_side_fulfilled(tmp_path, monkeypatch):
+def test_pending_both_request_blocks_ebook_import_until_audiobook_side_fulfilled(
+    tmp_path, monkeypatch
+):
     db, user, req = _setup_pending_both(tmp_path, monkeypatch)
     task = SimpleNamespace(
         task_id="t-ebook",
@@ -57,7 +64,7 @@ def test_pending_both_request_blocks_ebook_import_until_audiobook_side_fulfilled
 
 
 def test_no_pending_both_request_means_no_deferral(tmp_path, monkeypatch):
-    db, user, req = _setup_pending_both(tmp_path, monkeypatch)
+    _db, user, _req = _setup_pending_both(tmp_path, monkeypatch)
     other_task = SimpleNamespace(
         task_id="t-other",
         request_id=None,
@@ -68,3 +75,64 @@ def test_no_pending_both_request_means_no_deferral(tmp_path, monkeypatch):
         added_time=0,
     )
     assert _pending_audiobook_request_row(other_task) is None
+
+
+def test_paired_state_blocks_then_releases_as_both_sides_land(tmp_path, monkeypatch):
+    db, user, req = _setup_pending_both(tmp_path, monkeypatch)
+    task = SimpleNamespace(
+        task_id="t-ebook",
+        request_id=req["id"],
+        user_id=user["id"],
+        title="Pairing Book",
+        author="Pair Author",
+        content_type="ebook",
+        added_time=0,
+        status_message=None,
+    )
+
+    ready, pair, _status = _paired_audiobook_state(task)
+    assert ready is False
+    assert pair is None
+
+    db.update_request(
+        req["id"],
+        release_data={
+            "ebook": {"source": "prowlarr", "source_id": "eb-1"},
+            "audiobook": {"source": "prowlarr", "source_id": "ab-1"},
+        },
+    )
+    ready, _pair, _status = _paired_audiobook_state(task)
+    assert ready is True
+
+
+def test_deferral_requeues_task_instead_of_blocking(tmp_path, monkeypatch):
+    _db, user, req = _setup_pending_both(tmp_path, monkeypatch)
+    task = SimpleNamespace(
+        task_id="t-ebook",
+        request_id=req["id"],
+        user_id=user["id"],
+        title="Pairing Book",
+        author="Pair Author",
+        content_type="ebook",
+        added_time=0,
+        status_message=None,
+    )
+    requeued = {}
+
+    def fake_enqueue_existing(task_id, *, priority=None):
+        requeued["task_id"] = task_id
+        requeued["priority"] = priority
+        return True
+
+    monkeypatch.setattr(orchestrator.book_queue, "enqueue_existing", fake_enqueue_existing)
+    monkeypatch.setattr(orchestrator, "_EBOOK_DEFER_RECHECK_SECONDS", 0)
+    cancel_flag = SimpleNamespace(is_set=lambda: False)
+    statuses = []
+
+    deferred = _defer_ebook_for_paired_audiobook(
+        task, cancel_flag, lambda status, message: statuses.append((status, message))
+    )
+
+    assert deferred is True
+    assert requeued["task_id"] == "t-ebook"
+    assert statuses == [("resolving", "Waiting for audiobook import")]

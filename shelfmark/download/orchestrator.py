@@ -4,6 +4,8 @@ Two-stage architecture: handlers stage to TMP_DIR, orchestrator delivers to the 
 with archive extraction and custom script support.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import random
@@ -40,7 +42,7 @@ from shelfmark.release_sources import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
 logger = setup_logger(__name__)
 _RNG = random.SystemRandom()
@@ -803,17 +805,22 @@ def _format_download_exception_message(exc: BaseException) -> str:
 
 
 _EBOOK_PAIR_WINDOW_SECONDS = 900.0
-_EBOOK_WAIT_POLL_SECONDS = 5.0
 _EBOOK_WAIT_MAX_SECONDS = 24 * 60 * 60
+# Deferred ebook imports re-enter the queue at low priority instead of
+# blocking a download worker; the paired audiobook (bumped to urgent
+# priority) runs next. The staged file is reused on re-entry.
+_EBOOK_DEFER_RECHECK_SECONDS = 15.0
+_EBOOK_DEFER_PRIORITY = 900
+_DEFERRED_IMPORT_SENTINEL = "__shelfmark_deferred_import__"
 
 
-def _normalize_pair_text(value):
+def _normalize_pair_text(value: object) -> str:
     text = str(value or "").lower()
     cleaned = "".join(ch if ch.isalnum() else " " for ch in text)
     return " ".join(cleaned.split())
 
 
-def _find_audiobook_pair(task):
+def _find_audiobook_pair(task: DownloadTask) -> DownloadTask | None:
     """Queue task for the audiobook paired with this ebook task, if any."""
     if check_audiobook(getattr(task, "content_type", None)):
         return None
@@ -844,25 +851,25 @@ def _find_audiobook_pair(task):
     return best
 
 
-def _release_side_present(release_data, side):
+def _release_side_present(release_data: object, side: str) -> bool:
     return isinstance(release_data, dict) and isinstance(release_data.get(side), dict)
 
 
-def _parse_json_maybe(value):
+def _parse_json_maybe(value: object) -> Any:
     if isinstance(value, str):
         try:
             return json.loads(value)
-        except Exception:
+        except ValueError:
             return None
     return value
 
 
-def _pending_audiobook_request_row(task):
+def _pending_audiobook_request_row(task: DownloadTask) -> sqlite3.Row | None:
     """Open both-format request row still expecting its audiobook side, if any."""
     try:
         conn = sqlite3.connect(f"file:{get_users_db_path()}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
-    except Exception:
+    except Exception:  # noqa: BLE001 - pairing lookup is best-effort decoration
         return None
     try:
         rows = []
@@ -874,8 +881,11 @@ def _pending_audiobook_request_row(task):
             if row is not None:
                 rows = [row]
         if not rows:
+            # Fulfilled included: a both-request whose ebook side landed is
+            # fulfilled but may still be waiting on its audiobook side.
             rows = conn.execute(
-                "SELECT * FROM download_requests WHERE user_id=? AND status='pending' "
+                "SELECT * FROM download_requests WHERE user_id=? "
+                "AND status IN ('pending','fulfilled') "
                 "AND content_type IN ('both','audiobook')",
                 (getattr(task, "user_id", None),),
             ).fetchall()
@@ -896,75 +906,94 @@ def _pending_audiobook_request_row(task):
             if task_author and req_author and task_author != req_author:
                 continue
             return row
-        return None
-    except Exception:
+        return None  # noqa: TRY300 - no match after the loop is not an error path
+    except Exception:  # noqa: BLE001 - pairing lookup is best-effort decoration
         return None
     finally:
         conn.close()
 
 
-def _wait_for_paired_audiobook(task, cancel_flag, status_callback) -> None:
-    """Hold an ebook import until its paired audiobook has imported.
+def _paired_audiobook_state(
+    task: DownloadTask,
+) -> tuple[bool, DownloadTask | None, QueueStatus | None]:
+    """(ready, pair_task, pair_status) for an ebook task's paired audiobook.
 
-    Pairs with an audiobook task already in the queue (same user, title
-    and author, queued within the pair window), or with an open
-    both-format request whose audiobook side is still outstanding.
-    Gives up after a day so an ebook is never held hostage forever.
+    Ready when there is no pair to wait for: no matching audiobook task in
+    the queue and no open both-format request still expecting its
+    audiobook side, the pair task has finished, or the audiobook side was
+    fulfilled with no live pair task remaining.
+    """
+    pair = _find_audiobook_pair(task)
+    if pair is not None:
+        pair_status = book_queue.get_task_status(pair.task_id)
+        ready = pair_status is None or pair_status in (
+            QueueStatus.COMPLETE,
+            QueueStatus.ERROR,
+            QueueStatus.CANCELLED,
+        )
+        return ready, pair, pair_status
+    row = _pending_audiobook_request_row(task)
+    if row is None:
+        return True, None, None
+    if _release_side_present(_parse_json_maybe(row["release_data"]), "audiobook"):
+        return True, None, None
+    return False, None, None
+
+
+def _defer_ebook_for_paired_audiobook(
+    task: DownloadTask,
+    cancel_flag: Event,
+    status_callback: Callable[[str, str | None], None],
+) -> bool:
+    """Requeue an ebook task until its paired audiobook has imported.
+
+    Returns True when the task was deferred: its staged file stays put and
+    the worker is released so other downloads (including the paired
+    audiobook, bumped ahead of this task) can proceed. Gives up after a
+    day so an ebook is never held hostage forever.
     """
     if check_audiobook(getattr(task, "content_type", None)):
-        return
+        return False
 
-    pair = _find_audiobook_pair(task)
-    if pair is None and _pending_audiobook_request_row(task) is None:
-        return
+    ready, pair, pair_status = _paired_audiobook_state(task)
+    if ready:
+        if getattr(task, "status_message", None) == "Waiting for audiobook import":
+            logger.info("Task %s: paired audiobook ready; importing ebook", task.task_id)
+        return False
 
-    logger.info(
-        "Task %s: waiting for paired audiobook import%s",
-        task.task_id,
-        f" (task {pair.task_id})" if pair is not None else " (pending request)",
-    )
+    added_time = float(getattr(task, "added_time", 0) or 0)
+    if added_time and time.time() - added_time >= _EBOOK_WAIT_MAX_SECONDS:
+        logger.warning(
+            "Task %s: timed out waiting for paired audiobook; importing ebook anyway",
+            task.task_id,
+        )
+        return False
+
+    if getattr(task, "status_message", None) != "Waiting for audiobook import":
+        logger.info(
+            "Task %s: deferring ebook import until paired audiobook imports%s",
+            task.task_id,
+            f" (task {pair.task_id})" if pair is not None else " (pending request)",
+        )
     status_callback("resolving", "Waiting for audiobook import")
-    deadline = time.time() + _EBOOK_WAIT_MAX_SECONDS
-    next_grace_refresh = 0.0
-    next_note = 0.0
-    outcome = "timeout"
-    while not cancel_flag.is_set():
-        pair = _find_audiobook_pair(task)
-        if pair is not None:
-            pair_status = book_queue.get_task_status(pair.task_id)
-            if pair_status is None or pair_status in (
-                QueueStatus.COMPLETE,
-                QueueStatus.ERROR,
-                QueueStatus.CANCELLED,
-            ):
-                outcome = "paired task finished"
-                break
-        else:
-            row = _pending_audiobook_request_row(task)
-            if row is None:
-                outcome = "no pending audiobook request"
-                break
-            if _release_side_present(
-                _parse_json_maybe(row["release_data"]), "audiobook"
-            ) and _find_audiobook_pair(task) is None:
-                outcome = "audiobook side fulfilled"
-                break
-        if time.time() >= deadline:
-            outcome = "timeout"
-            break
-        now = time.time()
-        if now >= next_grace_refresh:
-            set_activity_grace(task.task_id, 600)
-            next_grace_refresh = now + 300
-        if now >= next_note:
-            logger.info("Task %s: still waiting for paired audiobook", task.task_id)
-            next_note = now + 300
-        time.sleep(_EBOOK_WAIT_POLL_SECONDS)
-    logger.info(
-        "Task %s: paired audiobook wait ended (%s); importing ebook",
-        task.task_id,
-        outcome,
-    )
+    set_activity_grace(task.task_id, 600)
+
+    if pair is not None:
+        pair_priority = getattr(pair, "priority", 0) or 0
+        book_queue.set_priority(pair.task_id, min(pair_priority, -5))
+
+    if pair is None or pair_status != QueueStatus.QUEUED:
+        # Nothing runnable to free the worker for; pause briefly so the
+        # requeue cycles don't spin against the queue and request DB.
+        time.sleep(_EBOOK_DEFER_RECHECK_SECONDS)
+
+    if cancel_flag.is_set():
+        return False
+
+    if book_queue.enqueue_existing(task.task_id, priority=_EBOOK_DEFER_PRIORITY):
+        return True
+    logger.warning("Task %s: failed to requeue deferred ebook import", task.task_id)
+    return False
 
 
 def _download_task(task_id: str, cancel_flag: Event) -> str | None:
@@ -1083,7 +1112,8 @@ def _download_task(task_id: str, cancel_flag: Event) -> str | None:
     task.staged_path = str(temp_file)
     preserve_source_on_failure = True
 
-    _wait_for_paired_audiobook(task, cancel_flag, status_callback)
+    if _defer_ebook_for_paired_audiobook(task, cancel_flag, status_callback):
+        return _DEFERRED_IMPORT_SENTINEL
 
     # Post-processing: output routing + file processing pipeline
     result = post_process_download(
@@ -1298,6 +1328,13 @@ def _process_single_download(task_id: str, cancel_flag: Event) -> None:
 
     # Clean up progress tracking
     _cleanup_progress_tracking(task_id)
+
+    if download_path == _DEFERRED_IMPORT_SENTINEL:
+        # Ebook import deferred until its paired audiobook imports; the
+        # task was already requeued at low priority with its staged file.
+        if ws_manager:
+            ws_manager.broadcast_status_update(queue_status())
+        return
 
     if cancel_flag.is_set():
         book_queue.update_status(task_id, QueueStatus.CANCELLED)

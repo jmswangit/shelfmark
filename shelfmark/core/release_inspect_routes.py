@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import TYPE_CHECKING, Any
 
 from flask import jsonify, request
@@ -26,6 +28,11 @@ logger = setup_logger(__name__)
 
 _INSPECT_ERRORS = (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError)
 NOT_INSPECTABLE_REASON = "This source cannot list the release's files before downloading"
+# Inspection runs before queueing, so a slow .torrent fetch (Prowlarr proxying
+# a throttling tracker) must not hold the download click hostage. On timeout
+# the caller downloads without the pack review; the fetch keeps running in
+# the background and warms the torrent cache for the actual download.
+_INSPECT_TIMEOUT_SECONDS = 10.0
 
 
 def _serialize_plan(plan: PackPlan) -> dict[str, Any]:
@@ -59,7 +66,7 @@ def _known_single_file(data: dict[str, Any]) -> bool:
     for container in containers:
         for key in ("files", "file_count"):
             value = container.get(key)
-            if value == 1 or value == "1":
+            if value in {1, "1"}:
                 return True
     return False
 
@@ -76,7 +83,26 @@ def inspect_release(data: dict[str, Any]) -> dict[str, Any]:
     source = str(data["source"])
     handler = get_handler(source)
     try:
-        files: list[PackFile] | None = handler.list_files(data)
+        executor = ThreadPoolExecutor(max_workers=1)
+        try:
+            files: list[PackFile] | None = executor.submit(handler.list_files, data).result(
+                timeout=_INSPECT_TIMEOUT_SECONDS
+            )
+        except FuturesTimeoutError:
+            logger.warning(
+                "Inspection timed out after %ss for %s release %s; downloading without pack review",
+                _INSPECT_TIMEOUT_SECONDS,
+                source,
+                data.get("source_id"),
+            )
+            return {
+                "inspected": False,
+                "reason": "Inspection timed out; downloading without pack review",
+                "files": [],
+                "plan": None,
+            }
+        finally:
+            executor.shutdown(wait=False)
     except _INSPECT_ERRORS as exc:
         logger.warning(
             "Could not list files for %s release %s: %s", source, data.get("source_id"), exc

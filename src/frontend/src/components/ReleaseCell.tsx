@@ -588,6 +588,41 @@ export const ReleaseCell = ({
     }
 
     case 'number':
+      if (column.key === 'extra.files') {
+        const filesValue = toNumberValue(rawValue);
+        if (compact) {
+          return <span>{displayValue}</span>;
+        }
+        return (
+          <div
+            className="flex items-center justify-center gap-1 text-xs text-gray-600 dark:text-gray-300"
+            title={
+              filesValue !== undefined && filesValue !== null
+                ? `Files: ${filesValue}`
+                : undefined
+            }
+          >
+            <svg
+              className="h-3.5 w-3.5 shrink-0 text-gray-400 dark:text-gray-500"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              strokeWidth={2}
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M9 9h11v11H9zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+              />
+            </svg>
+            {filesValue !== undefined && filesValue !== null ? (
+              filesValue
+            ) : (
+              <span className="text-[10px] text-gray-500 sm:text-xs dark:text-gray-400">—</span>
+            )}
+          </div>
+        );
+      }
       if (compact) {
         return <span>{displayValue}</span>;
       }

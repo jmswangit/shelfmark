@@ -493,7 +493,19 @@ class TestReleaseEnrichment:
         )
 
         assert mam_http.calls == []
-        assert "narrator" not in spoofed.extra
+        assert spoofed.extra.get("narrator") is None
+
+    def test_torznab_narrator_attribute_fills_narrator(self):
+        release = _prowlarr_result_to_release(
+            {
+                "guid": "g",
+                "title": "Book",
+                "protocol": "torrent",
+                "torznabAttrs": {"narrator": "  Samuel Roukin "},
+            },
+            "audiobook",
+        )
+        assert release.extra["narrator"] == "Samuel Roukin"
 
     def test_torznab_bitrate_attribute_is_used_for_other_indexers(self):
         release = _prowlarr_result_to_release(
@@ -627,13 +639,18 @@ class TestColumnConfig:
         monkeypatch.setattr(source, "_get_client", lambda: None)
         return source
 
-    def test_no_mam_columns_without_session_id(self, monkeypatch):
+    def test_no_session_id_keeps_only_narrator_column(self, monkeypatch):
         config = self._source(monkeypatch, "").get_column_config()
         keys = [c.key for c in config.columns]
 
-        assert "extra.narrator" not in keys
+        # Narrator is offered without a session (blank where no indexer
+        # supplies one); series/bitrate still need MAM enrichment.
+        assert "extra.narrator" in keys
         assert "extra.series" not in keys
-        assert config.grid_template == "minmax(0,2fr) minmax(140px,1fr) 50px 50px 90px 80px"
+        assert "extra.bitrate" not in keys
+        assert config.grid_template == (
+            "minmax(0,2fr) minmax(90px,1fr) minmax(140px,1fr) 50px 50px 90px 56px 80px"
+        )
 
     def test_audiobook_shows_all_enabled_mam_columns(self, monkeypatch):
         config = apply_column_visibility(
@@ -650,7 +667,7 @@ class TestColumnConfig:
         assert "extra.bitrate" in [c.key for c in config.columns]
         assert config.grid_template == (
             "minmax(0,2fr) minmax(90px,1fr) minmax(90px,1fr) minmax(140px,1fr) "
-            "50px 50px 90px 72px 80px"
+            "50px 50px 90px 56px 72px 80px"
         )
 
     def test_ebook_keeps_series_only(self, monkeypatch):
@@ -665,7 +682,7 @@ class TestColumnConfig:
         assert "extra.narrator" not in keys
         assert "extra.bitrate" not in keys
         assert config.grid_template == (
-            "minmax(0,2fr) minmax(90px,1fr) minmax(140px,1fr) 50px 50px 90px 80px"
+            "minmax(0,2fr) minmax(90px,1fr) minmax(140px,1fr) 50px 50px 90px 56px 80px"
         )
 
     def test_toggles_hide_columns(self, monkeypatch):

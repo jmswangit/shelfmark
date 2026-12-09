@@ -76,6 +76,29 @@ def _request_delivered(user_db: UserDB, request_id: int, completed: set[int]) ->
     return bool(request) and request.get("delivery_state") == QueueStatus.COMPLETE
 
 
+def _both_side_state(
+    user_db: UserDB,
+    request: dict[str, Any] | None,
+    row: dict[str, Any],
+    completed_sides: set[tuple[int, str]],
+) -> str | None:
+    """For a both-format request row: 'superseded', 'interrupted', or None.
+
+    One side completing must not supersede the other side's download: the
+    formats land separately, so only a finished download of the same side
+    (or a fully delivered request) overtakes this row. An interrupted
+    remaining side leaves its request fulfilled so it can be re-fulfilled
+    from the book view.
+    """
+    if not request or request.get("content_type") != "both":
+        return None
+    if request.get("delivery_state") == QueueStatus.COMPLETE:
+        return "superseded"
+    if (int(row["request_id"]), str(row.get("content_type") or "")) in completed_sides:
+        return "superseded"
+    return "interrupted"
+
+
 def _request_stamp(request: dict[str, Any]) -> object:
     for key in ("delivery_updated_at", "reviewed_at", "created_at"):
         if request.get(key):
@@ -111,9 +134,26 @@ def reconcile_interrupted_downloads(
     reopened = 0
 
     delivered = history_service.list_completed_request_ids()
+    completed_sides = history_service.list_completed_request_sides()
     for row in history_service.list_active():
         request_id = row.get("request_id")
-        if request_id and _request_delivered(user_db, int(request_id), delivered):
+        both_state = None
+        if request_id:
+            both_state = _both_side_state(
+                user_db, user_db.get_request(int(request_id)), row, completed_sides
+            )
+        if both_state == "interrupted":
+            history_service.finalize_download(
+                task_id=str(row["task_id"]),
+                final_status=QueueStatus.ERROR.value,
+                status_message=INTERRUPTED_MESSAGE,
+            )
+            marked += 1
+            continue
+        if request_id and (
+            both_state == "superseded"
+            or (both_state is None and _request_delivered(user_db, int(request_id), delivered))
+        ):
             # The request already has its book. This row is an attempt that was overtaken, so
             # it is closed as superseded, not shown as an interrupted failure with a retry.
             history_service.finalize_download(

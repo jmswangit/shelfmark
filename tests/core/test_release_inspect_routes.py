@@ -147,6 +147,23 @@ def test_single_file_release_skips_network_inspection(client):
     assert resp.json["plan"] is None
 
 
+def test_slow_inspection_times_out_instead_of_blocking_download(client):
+    import time
+
+    class SlowHandler:
+        def list_files(self, release_data):
+            time.sleep(2)
+            return [PackFile("slow.m4b", 1)]
+
+    with patch("shelfmark.core.release_inspect_routes._INSPECT_TIMEOUT_SECONDS", 0.1):
+        resp = _inspect(client, SlowHandler())
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["inspected"] is False
+    assert "timed out" in data["reason"]
+    assert data["plan"] is None
+
+
 def test_multi_file_release_still_inspects(client):
     files = [
         PackFile("Drive 1.epub", 100),
