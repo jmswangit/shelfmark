@@ -251,6 +251,22 @@ def sync_delivery_states_from_queue_status(
 
     fulfilled_by_id = {int(row["id"]): row for row in fulfilled_rows}
 
+    def _expected_attempt_ids(row: dict[str, Any]) -> set[str]:
+        ids: set[str] = set()
+        if row.get("delivery_attempt_id"):
+            ids.add(str(row["delivery_attempt_id"]))
+        rel = row.get("release_data")
+        if isinstance(rel, dict):
+            for side in ("ebook", "audiobook"):
+                side_rel = rel.get(side)
+                if isinstance(side_rel, dict) and side_rel.get("_request_attempt_id"):
+                    ids.add(str(side_rel["_request_attempt_id"]))
+        return ids
+
+    expected_attempts_by_id = {
+        int(row["id"]): _expected_attempt_ids(row) for row in fulfilled_rows
+    }
+
     unique_request_ids_by_source: dict[str, int] = {}
     ambiguous_source_ids: set[str] = set()
     for row in fulfilled_rows:
@@ -279,17 +295,18 @@ def sync_delivery_states_from_queue_status(
             if request_id is None:
                 continue
             matched_row = fulfilled_by_id.get(request_id)
-            expected_attempt_id = (
-                matched_row.get("delivery_attempt_id") if matched_row is not None else None
+            expected_attempt_ids = (
+                expected_attempts_by_id.get(request_id, set()) if matched_row is not None else set()
             )
-            if expected_attempt_id is not None:
+            if expected_attempt_ids:
                 task_attempt_id = (
                     task_payload.get("request_attempt_id")
                     if isinstance(task_payload, dict)
                     else None
                 )
                 # Once a newer attempt has claimed the request, ignore tasks from older attempts.
-                if task_attempt_id != expected_attempt_id:
+                # Combined both-format requests track one attempt per side; accept any side's.
+                if task_attempt_id not in expected_attempt_ids:
                     continue
             # A request retried after a failure has more than one task. The attempt that
             # decides its state is one still running, else any that completed: an older
@@ -723,6 +740,8 @@ def _fulfil_both_request(
     complete = all(k in merged_sides for k in ("ebook", "audiobook"))
 
     attempt_ids = {side: uuid.uuid4().hex for side in sides}
+    for side, attempt_id in attempt_ids.items():
+        merged_sides[side] = {**merged_sides[side], "_request_attempt_id": attempt_id}
     last_attempt = attempt_ids.get("audiobook") or attempt_ids.get("ebook")
     claim_kwargs: dict[str, Any] = {
         "expected_current_status": RequestStatus.PENDING,

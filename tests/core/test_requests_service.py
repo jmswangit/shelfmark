@@ -2745,3 +2745,63 @@ def test_sync_delivery_states_skips_stale_write_when_attempt_changes_mid_poll(us
     final_row = user_db.get_request(created["id"])
     assert final_row["status"] == "fulfilled"
     assert final_row["delivery_state"] == "complete"
+
+
+def test_sync_delivery_states_tracks_both_format_side_attempts(user_db):
+    alice = user_db.create_user(username="alice-both")
+
+    req = user_db.create_request(
+        user_id=alice["id"],
+        source_hint="prowlarr",
+        content_type="both",
+        request_level="book",
+        policy_mode="request_book",
+        book_data=_book_data(content_type="both"),
+        release_data=None,
+        status="fulfilled",
+        delivery_state="queued",
+    )
+    user_db.update_request(
+        req["id"],
+        release_data={
+            "ebook": {
+                "source": "prowlarr",
+                "source_id": "eb-9",
+                "_request_attempt_id": "att-ebook",
+            },
+            "audiobook": {
+                "source": "prowlarr",
+                "source_id": "ab-9",
+                "_request_attempt_id": "att-audio",
+            },
+        },
+        delivery_attempt_id="att-audio",
+    )
+
+    sync_delivery_states_from_queue_status(
+        user_db,
+        queue_status={
+            "complete": {
+                "eb-9": {"request_id": req["id"], "request_attempt_id": "att-ebook"}
+            },
+            "downloading": {
+                "ab-9": {"request_id": req["id"], "request_attempt_id": "att-audio"}
+            },
+        },
+        user_id=alice["id"],
+    )
+    refreshed = user_db.get_request(req["id"])
+    assert refreshed["delivery_state"] == "downloading"
+
+    sync_delivery_states_from_queue_status(
+        user_db,
+        queue_status={
+            "complete": {
+                "eb-9": {"request_id": req["id"], "request_attempt_id": "att-ebook"},
+                "ab-9": {"request_id": req["id"], "request_attempt_id": "att-audio"},
+            }
+        },
+        user_id=alice["id"],
+    )
+    refreshed = user_db.get_request(req["id"])
+    assert refreshed["delivery_state"] == "complete"
