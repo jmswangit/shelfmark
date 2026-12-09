@@ -854,6 +854,7 @@
       top: 0;
       max-height: calc(90dvh - 160px);
       overflow-y: auto;
+      flex-direction: column;
       border-bottom-width: 0;
       border-right-width: 1px;
       border-right-style: solid;
@@ -861,6 +862,31 @@
 
     .release-modal-releases-wide {
       grid-column: 1 / -1;
+    }
+  }
+
+  /* Release rows follow the releases pane width, not the viewport: the
+     desktop column grid needs ~760px, so narrower panes (folded phone,
+     inner-display portrait, two-pane right column) use compact rows. */
+  .release-modal-releases {
+    container-type: inline-size;
+  }
+
+  .release-row-desktop {
+    display: none;
+  }
+
+  .release-row-mobile {
+    display: grid;
+  }
+
+  @container (min-width: 760px) {
+    .release-row-desktop {
+      display: grid;
+    }
+
+    .release-row-mobile {
+      display: none;
     }
   }
 }

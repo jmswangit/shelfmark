@@ -482,9 +482,9 @@ const ReleaseRow = ({
       }}
       {...selectionProps}
     >
-      {/* Desktop layout with dynamic grid */}
+      {/* Desktop layout with dynamic grid (container-width driven, see styles.css) */}
       <div
-        className="hidden items-center gap-3 sm:grid"
+        className="release-row-desktop items-center gap-3"
         style={{ gridTemplateColumns: desktopGridTemplate }}
       >
         {/* Leading cell: Thumbnail, Badge, or nothing */}
@@ -529,9 +529,9 @@ const ReleaseRow = ({
         )}
       </div>
 
-      {/* Mobile layout - author inline with title, info line below */}
+      {/* Compact layout - author inline with title, info line below */}
       <div
-        className="grid items-center gap-2 sm:hidden"
+        className="release-row-mobile items-center gap-2"
         style={{ gridTemplateColumns: mobileGridTemplate }}
       >
         {/* Leading cell: Thumbnail, Badge, or nothing */}
