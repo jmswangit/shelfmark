@@ -132,3 +132,26 @@ def test_requires_login(main_module):
             "/api/releases/inspect", json={"source": "audiobookbay", "source_id": "a"}
         )
     assert resp.status_code == 401
+
+
+def test_single_file_release_skips_network_inspection(client):
+    handler = _Handler(AssertionError("list_files must not be called for single-file releases"))
+    resp = _inspect(
+        client,
+        handler,
+        payload={"extra": {"files": 1}},
+    )
+    assert resp.status_code == 200
+    assert resp.json["inspected"] is False
+    assert "Single-file" in resp.json["reason"]
+    assert resp.json["plan"] is None
+
+
+def test_multi_file_release_still_inspects(client):
+    files = [
+        PackFile("Drive 1.epub", 100),
+        PackFile("Drive 2.epub", 100),
+    ]
+    resp = _inspect(client, _Handler(files), payload={"extra": {"files": 2}})
+    assert resp.status_code == 200
+    assert resp.json["inspected"] is True

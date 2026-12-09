@@ -44,8 +44,35 @@ def _serialize_plan(plan: PackPlan) -> dict[str, Any]:
     }
 
 
+def _known_single_file(data: dict[str, Any]) -> bool:
+    """True when the release payload already proves it contains exactly one file.
+
+    Search results from torrent indexers carry a file count (e.g. torznab
+    ``files``); for those, fetching the .torrent just to confirm there is
+    no pack to split is wasted seconds on every download click.
+    """
+    extra = data.get("extra") if isinstance(data.get("extra"), dict) else {}
+    containers = [data, extra]
+    torznab = extra.get("torznab_attrs")
+    if isinstance(torznab, dict):
+        containers.append(torznab)
+    for container in containers:
+        for key in ("files", "file_count"):
+            value = container.get(key)
+            if value == 1 or value == "1":
+                return True
+    return False
+
+
 def inspect_release(data: dict[str, Any]) -> dict[str, Any]:
     """Build the inspect response for a release payload (same shape as a download)."""
+    if _known_single_file(data):
+        return {
+            "inspected": False,
+            "reason": "Single-file release (inspection skipped)",
+            "files": [],
+            "plan": None,
+        }
     source = str(data["source"])
     handler = get_handler(source)
     try:
