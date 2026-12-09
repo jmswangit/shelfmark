@@ -8,6 +8,8 @@ interface RequestListParams {
 
 export interface FulfilAdminRequestBody {
   release_data?: Record<string, unknown>;
+  ebook_release_data?: Record<string, unknown>;
+  audiobook_release_data?: Record<string, unknown>;
   admin_note?: string;
   manual_approval?: boolean;
 }
@@ -46,6 +48,12 @@ export const buildFulfilAdminRequestBody = (
   const payload: FulfilAdminRequestBody = {};
   if (body.release_data !== undefined) {
     payload.release_data = body.release_data;
+  }
+  if (body.ebook_release_data !== undefined) {
+    payload.ebook_release_data = body.ebook_release_data;
+  }
+  if (body.audiobook_release_data !== undefined) {
+    payload.audiobook_release_data = body.audiobook_release_data;
   }
   if (body.admin_note !== undefined) {
     payload.admin_note = body.admin_note;

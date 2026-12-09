@@ -123,7 +123,7 @@ def merge_request_policy_settings(
 
 
 def normalize_content_type(content_type: Any) -> str:
-    """Normalize arbitrary content type values to `ebook` or `audiobook`."""
+    """Normalize arbitrary content type values to `ebook`, `audiobook`, or `both`."""
     if not isinstance(content_type, str):
         return "ebook"
 
@@ -133,6 +133,9 @@ def normalize_content_type(content_type: Any) -> str:
 
     if value in {"audiobook", "audiobooks", "audio", "book (audiobook)"}:
         return "audiobook"
+
+    if value in {"both", "ebook+audiobook", "ebook_audiobook", "ebook and audiobook"}:
+        return "both"
 
     return "ebook"
 
@@ -354,6 +357,32 @@ def resolve_policy_mode(
     effective = merge_request_policy_settings(global_settings, user_settings)
     normalized_source = normalize_source(source)
     normalized_content_type = normalize_content_type(content_type)
+
+    if normalized_content_type == "both":
+        # A combined request is governed by its most restrictive side:
+        # blocked if either format is blocked, book-level if either side
+        # requires it, and so on down the permissiveness order.
+        side_modes = [
+            resolve_policy_mode(
+                source=normalized_source,
+                content_type="ebook",
+                global_settings=global_settings,
+                user_settings=user_settings,
+            ),
+            resolve_policy_mode(
+                source=normalized_source,
+                content_type="audiobook",
+                global_settings=global_settings,
+                user_settings=user_settings,
+            ),
+        ]
+        order = [
+            PolicyMode.DOWNLOAD,
+            PolicyMode.REQUEST_RELEASE,
+            PolicyMode.REQUEST_BOOK,
+            PolicyMode.BLOCKED,
+        ]
+        return max(side_modes, key=order.index)
 
     # Resolve the content-type default (ceiling)
     default_key = (

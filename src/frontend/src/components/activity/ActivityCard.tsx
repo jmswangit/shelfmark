@@ -743,7 +743,12 @@ export const ActivityCard = ({
 
   const rejectConfirmHandler = onRequestRejectConfirm || onRequestReject;
   const requestedAt = reviewRecord ? formatDateTime(reviewRecord.created_at) : '';
-  const requestType = reviewRecord?.content_type === 'audiobook' ? 'Audiobook' : 'Book';
+  const requestType =
+    reviewRecord?.content_type === 'both'
+      ? 'Ebook + Audiobook'
+      : reviewRecord?.content_type === 'audiobook'
+        ? 'Audiobook'
+        : 'Book';
   const titleAuthorLine = item.author ? `${item.title} — ${item.author}` : item.title;
   const titleLineClassName = isDetailsExpanded
     ? 'text-sm leading-tight min-w-0 whitespace-normal wrap-break-word'

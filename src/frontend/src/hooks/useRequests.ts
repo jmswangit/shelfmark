@@ -18,6 +18,10 @@ interface UseRequestsReturn {
     releaseData?: Record<string, unknown>,
     adminNote?: string,
     manualApproval?: boolean,
+    sides?: {
+      ebook_release_data?: Record<string, unknown>;
+      audiobook_release_data?: Record<string, unknown>;
+    },
   ) => Promise<void>;
   rejectRequest: (id: number, adminNote?: string) => Promise<void>;
   reopenRequest: (id: number) => Promise<void>;
@@ -46,6 +50,10 @@ export const useRequests = ({ isAdmin }: UseRequestsOptions): UseRequestsReturn 
       releaseData?: Record<string, unknown>,
       adminNote?: string,
       manualApproval?: boolean,
+      sides?: {
+        ebook_release_data?: Record<string, unknown>;
+        audiobook_release_data?: Record<string, unknown>;
+      },
     ) => {
       if (!isAdmin) {
         throw new Error('Admin access required');
@@ -54,6 +62,8 @@ export const useRequests = ({ isAdmin }: UseRequestsOptions): UseRequestsReturn 
       try {
         await fulfilAdminRequest(id, {
           release_data: releaseData,
+          ebook_release_data: sides?.ebook_release_data,
+          audiobook_release_data: sides?.audiobook_release_data,
           admin_note: adminNote,
           manual_approval: manualApproval,
         });

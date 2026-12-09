@@ -3469,3 +3469,136 @@ class TestDownloadPolicyGuardsExtended:
                         )
 
         assert resp.status_code == 200
+
+
+class TestBothFormatRequests:
+    """Combined ebook+audiobook requests: one row, fulfilled per side."""
+
+    def _create_both_request(self, main_module, client, user, policy):
+        _set_session(client, user_id=user["username"], db_user_id=user["id"], is_admin=False)
+        payload = {
+            "book_data": {
+                "title": "Both Formats Book",
+                "author": "Both Author",
+                "content_type": "both",
+                "provider": "hardcover",
+                "provider_id": "both-1",
+            },
+            "context": {
+                "source": "*",
+                "content_type": "both",
+                "request_level": "book",
+            },
+        }
+        with patch.object(main_module, "get_auth_mode", return_value="builtin"):
+            with patch.object(
+                main_module, "load_users_request_policy_settings", return_value=policy
+            ):
+                with patch(
+                    "shelfmark.core.request_routes.load_users_request_policy_settings",
+                    return_value=policy,
+                ):
+                    resp = client.post("/api/requests", json=payload)
+        assert resp.status_code == 201
+        assert resp.json["content_type"] == "both"
+        assert resp.json["status"] == "pending"
+        return resp.json["id"]
+
+    def test_both_request_fulfilled_per_side(self, main_module, client):
+        user = _create_user(main_module, prefix="reader")
+        admin = _create_user(main_module, prefix="admin", role="admin")
+        policy = _policy(default_ebook="request_book", default_audiobook="request_book")
+        request_id = self._create_both_request(main_module, client, user, policy)
+
+        queued: list[dict] = []
+
+        def fake_queue_release(release_data, priority, user_id=None, username=None):
+            queued.append(release_data)
+            return True, None
+
+        _set_session(client, user_id=admin["username"], db_user_id=admin["id"], is_admin=True)
+        with patch.object(main_module, "get_auth_mode", return_value="builtin"):
+            with patch.object(
+                main_module, "load_users_request_policy_settings", return_value=policy
+            ):
+                with patch(
+                    "shelfmark.core.request_routes.load_users_request_policy_settings",
+                    return_value=policy,
+                ):
+                    with patch.object(
+                        main_module.backend, "queue_release", side_effect=fake_queue_release
+                    ):
+                        ebook_resp = client.post(
+                            f"/api/admin/requests/{request_id}/fulfil",
+                            json={
+                                "ebook_release_data": {
+                                    "source": "prowlarr",
+                                    "source_id": "eb-1",
+                                    "title": "Both Book.epub",
+                                }
+                            },
+                        )
+                        assert ebook_resp.status_code == 200
+                        assert ebook_resp.json["status"] == "pending"
+                        assert ebook_resp.json["release_data"]["ebook"]["source_id"] == "eb-1"
+
+                        audio_resp = client.post(
+                            f"/api/admin/requests/{request_id}/fulfil",
+                            json={
+                                "audiobook_release_data": {
+                                    "source": "prowlarr",
+                                    "source_id": "ab-1",
+                                    "title": "Both Book.m4b",
+                                }
+                            },
+                        )
+
+        assert audio_resp.status_code == 200
+        assert audio_resp.json["status"] == "fulfilled"
+        assert audio_resp.json["release_data"]["ebook"]["source_id"] == "eb-1"
+        assert audio_resp.json["release_data"]["audiobook"]["source_id"] == "ab-1"
+        assert len(queued) == 2
+
+    def test_both_request_fulfilled_together_in_one_call(self, main_module, client):
+        user = _create_user(main_module, prefix="reader")
+        admin = _create_user(main_module, prefix="admin", role="admin")
+        policy = _policy(default_ebook="request_book", default_audiobook="request_book")
+        request_id = self._create_both_request(main_module, client, user, policy)
+
+        queued: list[dict] = []
+
+        def fake_queue_release(release_data, priority, user_id=None, username=None):
+            queued.append(release_data)
+            return True, None
+
+        _set_session(client, user_id=admin["username"], db_user_id=admin["id"], is_admin=True)
+        with patch.object(main_module, "get_auth_mode", return_value="builtin"):
+            with patch.object(
+                main_module, "load_users_request_policy_settings", return_value=policy
+            ):
+                with patch(
+                    "shelfmark.core.request_routes.load_users_request_policy_settings",
+                    return_value=policy,
+                ):
+                    with patch.object(
+                        main_module.backend, "queue_release", side_effect=fake_queue_release
+                    ):
+                        resp = client.post(
+                            f"/api/admin/requests/{request_id}/fulfil",
+                            json={
+                                "ebook_release_data": {
+                                    "source": "prowlarr",
+                                    "source_id": "eb-2",
+                                    "title": "Both Book.epub",
+                                },
+                                "audiobook_release_data": {
+                                    "source": "prowlarr",
+                                    "source_id": "ab-2",
+                                    "title": "Both Book.m4b",
+                                },
+                            },
+                        )
+
+        assert resp.status_code == 200
+        assert resp.json["status"] == "fulfilled"
+        assert len(queued) == 2

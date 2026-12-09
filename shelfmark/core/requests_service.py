@@ -193,6 +193,12 @@ def _prepare_request_create(
     )
     validated_book_data["content_type"] = normalized_content_type
 
+    if normalized_content_type == "both" and release_data is not None:
+        raise RequestServiceError(
+            "both-format requests must be book-level (release_data must be omitted)",
+            status_code=400,
+        )
+
     try:
         normalized_request_level = validate_request_level_payload(request_level, release_data)
         normalized_policy_mode = normalize_policy_mode(policy_mode)
@@ -648,6 +654,131 @@ def reopen_request(
     return reopened
 
 
+def _fulfil_both_request(
+    user_db: UserDB,
+    *,
+    request_row: dict[str, Any],
+    request_id: int,
+    admin_user_id: int,
+    queue_release: Callable[..., tuple[bool, str | None]],
+    release_data: object = None,
+    ebook_release_data: object = None,
+    audiobook_release_data: object = None,
+    normalized_admin_note: str | None,
+) -> dict[str, Any]:
+    """Queue one or both format sides of a combined ebook+audiobook request.
+
+    Sides may be supplied together in one call or one at a time across
+    calls: provided sides are merged into the stored release_data, and
+    the request only becomes fulfilled once both sides are present.
+    """
+    sides: dict[str, dict[str, Any]] = {}
+    for side, rel in (
+        ("ebook", ebook_release_data),
+        ("audiobook", audiobook_release_data),
+    ):
+        if rel is not None:
+            if not isinstance(rel, dict):
+                msg = f"{side}_release_data must be an object"
+                raise RequestServiceError(msg, status_code=400)
+            sides[side] = rel
+
+    if release_data is not None:
+        if not isinstance(release_data, dict):
+            msg = "release_data must be an object"
+            raise RequestServiceError(msg, status_code=400)
+        if any(k in release_data for k in ("ebook", "audiobook")) and all(
+            isinstance(release_data.get(k), dict) or release_data.get(k) is None
+            for k in ("ebook", "audiobook")
+            if k in release_data
+        ):
+            for side in ("ebook", "audiobook"):
+                if isinstance(release_data.get(side), dict):
+                    sides.setdefault(side, release_data[side])
+        else:
+            side = normalize_content_type(release_data.get("content_type"))
+            if side not in ("ebook", "audiobook"):
+                side = "ebook"
+            sides.setdefault(side, release_data)
+
+    if not sides:
+        msg = "release_data is required to fulfil requests"
+        raise RequestServiceError(msg, status_code=400)
+
+    for side, rel in sides.items():
+        _validate_json_blob_size(f"{side}_release_data", rel)
+
+    requester = user_db.get_user(user_id=request_row["user_id"])
+    if requester is None:
+        msg = "Requesting user not found"
+        raise RequestServiceError(msg, status_code=404)
+
+    original_release_data = request_row.get("release_data")
+    merged_sides: dict[str, dict[str, Any]] = {}
+    if isinstance(original_release_data, dict):
+        for side in ("ebook", "audiobook"):
+            if isinstance(original_release_data.get(side), dict):
+                merged_sides[side] = original_release_data[side]
+    merged_sides.update(sides)
+    complete = all(k in merged_sides for k in ("ebook", "audiobook"))
+
+    attempt_ids = {side: uuid.uuid4().hex for side in sides}
+    last_attempt = attempt_ids.get("audiobook") or attempt_ids.get("ebook")
+    claim_kwargs: dict[str, Any] = {
+        "expected_current_status": RequestStatus.PENDING,
+        "status": RequestStatus.FULFILLED if complete else RequestStatus.PENDING,
+        "release_data": merged_sides,
+        "delivery_state": QueueStatus.QUEUED,
+        "delivery_updated_at": _now_timestamp(),
+        "delivery_attempt_id": last_attempt,
+        "admin_note": normalized_admin_note,
+    }
+    if complete:
+        claim_kwargs.update(
+            last_failure_reason=None,
+            reviewed_by=admin_user_id,
+            reviewed_at=_now_timestamp(),
+        )
+    try:
+        claimed_request = user_db.update_request(request_id, **claim_kwargs)
+    except TypeError as exc:
+        raise RequestServiceError(str(exc), status_code=400) from exc
+    except ValueError as exc:
+        raise RequestServiceError(str(exc), status_code=409, code="stale_transition") from exc
+
+    for side, rel in sides.items():
+        queued_release_data = dict(rel)
+        queued_release_data["_request_id"] = request_id
+        queued_release_data["_request_attempt_id"] = attempt_ids[side]
+        try:
+            success, error = queue_release(
+                queued_release_data,
+                0,
+                user_id=request_row["user_id"],
+                username=requester.get("username"),
+            )
+        except Exception:
+            user_db.rollback_request_fulfilment(
+                request_id,
+                release_data=original_release_data,
+                last_failure_reason="Queue dispatch raised an exception",
+            )
+            raise
+        if not success:
+            user_db.rollback_request_fulfilment(
+                request_id,
+                release_data=original_release_data,
+                last_failure_reason=error,
+            )
+            raise RequestServiceError(
+                error or "Failed to queue release",
+                status_code=409,
+                code="queue_failed",
+            )
+
+    return claimed_request
+
+
 def fulfil_request(
     user_db: UserDB,
     *,
@@ -655,6 +786,8 @@ def fulfil_request(
     admin_user_id: int,
     queue_release: Callable[..., tuple[bool, str | None]],
     release_data: object = None,
+    ebook_release_data: object = None,
+    audiobook_release_data: object = None,
     admin_note: object = None,
     manual_approval: object = False,
 ) -> dict[str, Any]:
@@ -673,6 +806,19 @@ def fulfil_request(
             is_admin=True,
         )
         _require_pending(request_row)
+
+        if request_row.get("content_type") == "both":
+            return _fulfil_both_request(
+                user_db,
+                request_row=request_row,
+                request_id=request_id,
+                admin_user_id=admin_user_id,
+                queue_release=queue_release,
+                release_data=release_data,
+                ebook_release_data=ebook_release_data,
+                audiobook_release_data=audiobook_release_data,
+                normalized_admin_note=normalized_admin_note,
+            )
 
         selected_release_data = (
             release_data if release_data is not None else request_row.get("release_data")

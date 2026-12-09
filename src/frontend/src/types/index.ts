@@ -255,7 +255,7 @@ export interface RequestRecord {
   delivery_updated_at?: string | null;
   last_failure_reason?: string | null;
   source_hint: string | null;
-  content_type: ContentType;
+  content_type: ContentType | 'both';
   request_level: 'book' | 'release';
   policy_mode: RequestPolicyMode;
   book_data: Record<string, unknown> | null;

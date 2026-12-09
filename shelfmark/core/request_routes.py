@@ -1002,6 +1002,8 @@ def register_request_routes(
                 admin_user_id=admin_user_id,
                 queue_release=queue_release,
                 release_data=data.get("release_data"),
+                ebook_release_data=data.get("ebook_release_data"),
+                audiobook_release_data=data.get("audiobook_release_data"),
                 admin_note=data.get("admin_note"),
                 manual_approval=data.get("manual_approval", False),
             )

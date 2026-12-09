@@ -545,7 +545,9 @@ function App() {
   const [fulfillingRequest, setFulfillingRequest] = useState<{
     requestId: number;
     book: Book;
-    contentType: ContentType;
+    contentType: ContentType | 'both';
+    phase?: ContentType;
+    fulfilledSides?: ContentType[];
   } | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const [releaseBook, setReleaseBook] = useState<Book | null>(null);
@@ -1911,10 +1913,16 @@ function App() {
       }
 
       setReleaseBook(null);
+      const storedRelease = (record.release_data ?? {}) as Record<string, unknown>;
+      const doneSides = (['ebook', 'audiobook'] as ContentType[]).filter(
+        (s) => storedRelease[s] != null && typeof storedRelease[s] === 'object',
+      );
       setFulfillingRequest({
         requestId,
         book: bookFromRequestData(record.book_data),
         contentType: record.content_type,
+        phase: doneSides.includes('ebook') ? 'audiobook' : 'ebook',
+        fulfilledSides: doneSides,
       });
       void refreshRequestPolicy({ force: true });
     },
@@ -1935,6 +1943,42 @@ function App() {
       }
 
       try {
+        if (fulfillingRequest.contentType === 'both') {
+          const side = toContentType(releaseContentType);
+          const releaseData = buildReleaseDataFromMetadataRelease(book, release, side);
+          await fulfilSidebarRequest(
+            fulfillingRequest.requestId,
+            undefined,
+            undefined,
+            false,
+            side === 'ebook'
+              ? { ebook_release_data: releaseData }
+              : { audiobook_release_data: releaseData },
+          );
+          await refreshActivitySnapshot();
+          const doneSides = [...new Set([...(fulfillingRequest.fulfilledSides ?? []), side])];
+          if (doneSides.length >= 2) {
+            showToast(
+              `Request approved: ${book.title || 'Untitled'} (ebook + audiobook)`,
+              'success'
+            );
+            setFulfillingRequest(null);
+          } else {
+            const otherSide: ContentType = side === 'ebook' ? 'audiobook' : 'ebook';
+            setFulfillingRequest({
+              ...fulfillingRequest,
+              phase: otherSide,
+              fulfilledSides: doneSides,
+            });
+            showToast(
+              `${side === 'ebook' ? 'Ebook' : 'Audiobook'} fulfilled - now choose the ${otherSide} release`,
+              'success'
+            );
+          }
+          await fetchStatus();
+          return;
+        }
+
         await fulfilSidebarRequest(
           fulfillingRequest.requestId,
           buildReleaseDataFromMetadataRelease(book, release, toContentType(releaseContentType)),
@@ -2462,7 +2506,9 @@ function App() {
   const isBrowseFulfilMode = fulfillingRequest !== null;
   const activeReleaseBook = fulfillingRequest?.book ?? releaseBook;
   const activeReleaseContentType =
-    fulfillingRequest?.contentType ?? effectiveCombinedState?.phase ?? effectiveContentType;
+    fulfillingRequest?.contentType === 'both'
+      ? (fulfillingRequest.phase ?? 'ebook')
+      : (fulfillingRequest?.contentType ?? effectiveCombinedState?.phase ?? effectiveContentType);
   const combinedSelectionPhases = effectiveCombinedState
     ? getCombinedSelectionPhases(effectiveCombinedState)
     : [];
@@ -2758,7 +2804,9 @@ function App() {
               showReleaseSourceLinks={config?.show_release_source_links !== false}
               onShowToast={showToast}
               combinedMode={
-                effectiveCombinedState
+                fulfillingRequest?.contentType === 'both'
+                  ? null
+                  : effectiveCombinedState
                   ? {
                       phase: effectiveCombinedState.phase,
                       stepLabel: `Step ${combinedCurrentStep} of ${combinedSelectionPhases.length} — Select ${effectiveCombinedState.phase === 'ebook' ? 'book' : 'audiobook'}`,
