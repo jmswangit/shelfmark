@@ -548,6 +548,7 @@ function App() {
     contentType: ContentType | 'both';
     phase?: ContentType;
     fulfilledSides?: ContentType[];
+    fulfilledReleases?: Partial<Record<ContentType, Release>>;
   } | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const [releaseBook, setReleaseBook] = useState<Book | null>(null);
@@ -1917,12 +1918,30 @@ function App() {
       const doneSides = (['ebook', 'audiobook'] as ContentType[]).filter(
         (s) => storedRelease[s] != null && typeof storedRelease[s] === 'object',
       );
+      const fulfilledReleases: Partial<Record<ContentType, Release>> = {};
+      for (const side of doneSides) {
+        const rawSide = storedRelease[side];
+        const sideData: Record<string, unknown> = {};
+        if (typeof rawSide === 'object' && rawSide !== null) {
+          for (const [k, v] of Object.entries(rawSide)) {
+            sideData[k] = v;
+          }
+        }
+        fulfilledReleases[side] = {
+          source: typeof sideData.source === 'string' ? sideData.source : 'prowlarr',
+          source_id: typeof sideData.source_id === 'string' ? sideData.source_id : '',
+          title: typeof sideData.title === 'string' ? sideData.title : '',
+          format: typeof sideData.format === 'string' ? sideData.format : undefined,
+          size: typeof sideData.size === 'string' ? sideData.size : undefined,
+        };
+      }
       setFulfillingRequest({
         requestId,
         book: bookFromRequestData(record.book_data),
         contentType: record.content_type,
         phase: doneSides.includes('ebook') ? 'audiobook' : 'ebook',
         fulfilledSides: doneSides,
+        fulfilledReleases,
       });
       void refreshRequestPolicy({ force: true });
     },
@@ -1957,10 +1976,14 @@ function App() {
           );
           await refreshActivitySnapshot();
           const doneSides = [...new Set([...(fulfillingRequest.fulfilledSides ?? []), side])];
+          const fulfilledReleases = {
+            ...fulfillingRequest.fulfilledReleases,
+            [side]: release,
+          };
           if (doneSides.length >= 2) {
             showToast(
               `Request approved: ${book.title || 'Untitled'} (ebook + audiobook)`,
-              'success'
+              'success',
             );
             setFulfillingRequest(null);
           } else {
@@ -1969,10 +1992,11 @@ function App() {
               ...fulfillingRequest,
               phase: otherSide,
               fulfilledSides: doneSides,
+              fulfilledReleases,
             });
             showToast(
               `${side === 'ebook' ? 'Ebook' : 'Audiobook'} fulfilled - now choose the ${otherSide} release`,
-              'success'
+              'success',
             );
           }
           await fetchStatus();
@@ -2802,41 +2826,82 @@ function App() {
                 !activeReleaseBook?.provider_id ||
                 activeReleaseBook?.provider === 'manual'
               }
-              isRequestMode={isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'}
+              isRequestMode={activeReleaseBook?.provider === 'manual'}
               isBrowseFulfilMode={isBrowseFulfilMode}
               keepOpenAfterDownload={
                 fulfillingRequest?.contentType === 'both' &&
                 (fulfillingRequest.fulfilledSides?.length ?? 0) < 2
               }
-              fulfilBoth={fulfillingRequest?.contentType === 'both'}
-              fulfilPhase={fulfillingRequest?.phase}
-              fulfilledSides={fulfillingRequest?.fulfilledSides}
-              onFulfilPhaseChange={(ct) =>
-                setFulfillingRequest((f) => (f ? { ...f, phase: ct } : f))
-              }
               showReleaseSourceLinks={config?.show_release_source_links !== false}
               onShowToast={showToast}
               combinedMode={
                 fulfillingRequest?.contentType === 'both'
-                  ? null
-                  : effectiveCombinedState
                   ? {
-                      phase: effectiveCombinedState.phase,
-                      stepLabel: `Step ${combinedCurrentStep} of ${combinedSelectionPhases.length} — Select ${effectiveCombinedState.phase === 'ebook' ? 'book' : 'audiobook'}`,
-                      ebookMode: effectiveCombinedState.ebookMode,
-                      audiobookMode: effectiveCombinedState.audiobookMode,
-                      stagedEbookRelease: effectiveCombinedState.stagedEbook?.release ?? null,
-                      stagedAudiobookRelease: effectiveCombinedState.stagedAudiobook ?? null,
-                      onNext: !combinedIsFinalStep ? handleCombinedNext : undefined,
-                      onBack: combinedHasPreviousStep ? handleCombinedBack : undefined,
-                      onClearSelection: handleCombinedClearSelection,
-                      onDownload: combinedIsFinalStep
-                        ? (release) => {
-                            void handleCombinedDownload(release);
-                          }
-                        : undefined,
+                      // Requests fulfil renders exactly like the searched-book
+                      // combined flow: step header, phase chips, staged picks.
+                      // Each side is fulfilled as it is picked (Next/final
+                      // button), then the phase advances to the other side.
+                      phase: fulfillingRequest.phase ?? 'ebook',
+                      stepLabel: `Step ${(fulfillingRequest.phase ?? 'ebook') === 'ebook' ? 1 : 2} of 2 — Select ${fulfillingRequest.phase === 'audiobook' ? 'audiobook' : 'book'}`,
+                      ebookMode: 'download' as const,
+                      audiobookMode: 'download' as const,
+                      stagedEbookRelease: fulfillingRequest.fulfilledReleases?.ebook ?? null,
+                      stagedAudiobookRelease:
+                        fulfillingRequest.fulfilledReleases?.audiobook ?? null,
+                      onNext: (picked) => {
+                        const fulfil = fulfillingRequest;
+                        if (!fulfil) {
+                          return;
+                        }
+                        if (
+                          picked &&
+                          fulfil.fulfilledReleases?.ebook?.source_id !== picked.source_id
+                        ) {
+                          void handleBrowseFulfilDownload(activeReleaseBook, picked, 'ebook').catch(
+                            () => undefined,
+                          );
+                        } else {
+                          setFulfillingRequest({ ...fulfil, phase: 'audiobook' });
+                        }
+                      },
+                      onBack: () => setFulfillingRequest((f) => (f ? { ...f, phase: 'ebook' } : f)),
+                      onDownload:
+                        fulfillingRequest.phase === 'audiobook'
+                          ? (picked) => {
+                              const fulfil = fulfillingRequest;
+                              if (
+                                fulfil &&
+                                picked &&
+                                fulfil.fulfilledReleases?.audiobook?.source_id !== picked.source_id
+                              ) {
+                                void handleBrowseFulfilDownload(
+                                  activeReleaseBook,
+                                  picked,
+                                  'audiobook',
+                                ).catch(() => undefined);
+                              }
+                            }
+                          : undefined,
+                      onClearSelection: () => undefined,
                     }
-                  : null
+                  : effectiveCombinedState
+                    ? {
+                        phase: effectiveCombinedState.phase,
+                        stepLabel: `Step ${combinedCurrentStep} of ${combinedSelectionPhases.length} — Select ${effectiveCombinedState.phase === 'ebook' ? 'book' : 'audiobook'}`,
+                        ebookMode: effectiveCombinedState.ebookMode,
+                        audiobookMode: effectiveCombinedState.audiobookMode,
+                        stagedEbookRelease: effectiveCombinedState.stagedEbook?.release ?? null,
+                        stagedAudiobookRelease: effectiveCombinedState.stagedAudiobook ?? null,
+                        onNext: !combinedIsFinalStep ? handleCombinedNext : undefined,
+                        onBack: combinedHasPreviousStep ? handleCombinedBack : undefined,
+                        onClearSelection: handleCombinedClearSelection,
+                        onDownload: combinedIsFinalStep
+                          ? (release) => {
+                              void handleCombinedDownload(release);
+                            }
+                          : undefined,
+                      }
+                    : null
               }
             />
           )}

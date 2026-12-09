@@ -58,6 +58,51 @@
     animation-duration: 0s !important;
   }
 
+  /* Compact/touch viewport basics (foldable phones included): keep the
+     layout fluid (%/fr) and branch on available width, never on device
+     assumptions. Safe-area padding is applied to control-bearing bars
+     only (see release modal header), not to whole-page containers. */
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  button,
+  [role='button'],
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  /* 16px inputs stop iOS from zooming on focus. */
+  @media (max-width: 1023px) {
+    input[type='search'],
+    input[type='text'],
+    input[type='email'],
+    input[type='password'],
+    input[type='number'],
+    input:not([type]),
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-pop-up,
+    .animate-slide-up,
+    .animate-fade-in,
+    .animate-fade-out,
+    .animate-fade-in-down,
+    .animate-fade-out-up,
+    .settings-modal-enter,
+    .settings-modal-exit,
+    .release-modal-no-step-animation {
+      animation: none !important;
+    }
+  }
+
   /* Smooth theme transitions for all elements using CSS variables */
   header,
   footer,
@@ -420,6 +465,10 @@
     background: rgba(0, 0, 0, 0.6);
     z-index: 1000;
     padding: 1.5rem;
+    /* Keep the sheet clear of the top corner zone (camera / control
+       center) on foldables; insets are 0 on ordinary displays. */
+    padding-top: max(1.5rem, env(safe-area-inset-top));
+    padding-right: max(1.5rem, env(safe-area-inset-right));
     justify-content: center;
     align-items: center;
   }
@@ -452,11 +501,10 @@
       max-width: none;
       max-height: none;
       height: 100%;
-      /* Add safe area padding for iOS notch/home indicator */
-      padding-top: env(safe-area-inset-top);
-      padding-bottom: env(safe-area-inset-bottom);
-      padding-left: env(safe-area-inset-left);
-      padding-right: env(safe-area-inset-right);
+      /* Full-bleed at compact widths: safe-area clearance is applied to
+         the header controls (top-right corner zone) only, so page
+         containers keep the full folded-display width. */
+      padding: 0;
     }
   }
 
@@ -767,6 +815,52 @@
       flex-grow: 0;
       width: 1rem;
       height: 1rem;
+    }
+  }
+}
+
+/* =============================================
+   Release modal: size-class layouts
+
+   Compact width (folded phone outer display, ~382pt safe width):
+   single column, full-bleed. Safe-area clearance applies only to the
+   header's top-right corner zone (camera hole / control center), so
+   the close control never sits under it; page containers are not
+   padded and keep the full width.
+
+   Regular width (unfolded inner display and desktop): two panes.
+   Summary left, releases right, with the divider centred on the
+   viewport middle — on a foldable that is the fold, so text and
+   controls stay in their own pane with a 28px avoidance gutter.
+   ============================================= */
+@layer utilities {
+  @media (max-width: 639px) {
+    .release-modal-header.release-modal-header {
+      padding-top: max(1rem, env(safe-area-inset-top));
+      padding-right: max(1.25rem, env(safe-area-inset-right));
+    }
+  }
+
+  @media (min-width: 900px) {
+    .release-modal-scroll {
+      display: grid;
+      grid-template-columns: minmax(280px, calc(50% - 14px)) minmax(0, 1fr);
+      column-gap: 28px;
+      align-items: start;
+    }
+
+    .release-modal-summary {
+      position: sticky;
+      top: 0;
+      max-height: calc(90dvh - 160px);
+      overflow-y: auto;
+      border-bottom-width: 0;
+      border-right-width: 1px;
+      border-right-style: solid;
+    }
+
+    .release-modal-releases-wide {
+      grid-column: 1 / -1;
     }
   }
 }

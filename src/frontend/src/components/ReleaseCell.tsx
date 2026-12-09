@@ -597,9 +597,7 @@ export const ReleaseCell = ({
           <div
             className="flex items-center justify-center gap-1 text-xs text-gray-600 dark:text-gray-300"
             title={
-              filesValue !== undefined && filesValue !== null
-                ? `Files: ${filesValue}`
-                : undefined
+              filesValue !== undefined && filesValue !== null ? `Files: ${filesValue}` : undefined
             }
           >
             <svg

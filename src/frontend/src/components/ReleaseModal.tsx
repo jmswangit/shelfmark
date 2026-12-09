@@ -174,10 +174,6 @@ interface ReleaseModalProps {
   isRequestMode?: boolean;
   isBrowseFulfilMode?: boolean;
   keepOpenAfterDownload?: boolean;
-  fulfilBoth?: boolean;
-  fulfilPhase?: ContentType;
-  fulfilledSides?: ContentType[];
-  onFulfilPhaseChange?: (contentType: ContentType) => void;
   showReleaseSourceLinks?: boolean;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   // Combined mode (ebook + audiobook in one transaction)
@@ -779,10 +775,6 @@ const ReleaseModalSession = ({
   isRequestMode = false,
   isBrowseFulfilMode = false,
   keepOpenAfterDownload = false,
-  fulfilBoth = false,
-  fulfilPhase,
-  fulfilledSides,
-  onFulfilPhaseChange,
   showReleaseSourceLinks = true,
   onShowToast,
   combinedMode = null,
@@ -1482,7 +1474,7 @@ const ReleaseModalSession = ({
       >
         <div className="flex h-full flex-col overflow-hidden rounded-none border-0 border-(--border-muted) bg-(--bg) text-(--text) shadow-none sm:h-[90vh] sm:max-h-[90vh] sm:rounded-2xl sm:border sm:bg-(--bg-soft) sm:shadow-2xl">
           {/* Header */}
-          <header className="flex items-start gap-3 border-b border-(--border-muted) px-5 py-4">
+          <header className="release-modal-header flex flex-wrap items-start gap-3 border-b border-(--border-muted) px-5 py-4">
             {/* Mobile: static thumbnail always visible */}
             {!isRequestMode && (
               <div className="shrink-0 sm:hidden">
@@ -1554,7 +1546,7 @@ const ReleaseModalSession = ({
                 </div>
               </div>
             )}
-            <div className="min-w-0 flex-1 space-y-1">
+            <div className="min-w-0 flex-1 basis-36 space-y-1">
               <p className="text-xs tracking-wide text-zinc-500 uppercase dark:text-zinc-400">
                 {isCombinedMode ? combinedStepLabel : 'Find Releases'}
               </p>
@@ -1567,29 +1559,6 @@ const ReleaseModalSession = ({
                 </p>
               )}
             </div>
-            {fulfilBoth && (
-              <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Format">
-                {(['ebook', 'audiobook'] as ContentType[]).map((ct) => {
-                  const done = fulfilledSides?.includes(ct);
-                  const active = (fulfilPhase ?? 'ebook') === ct;
-                  return (
-                    <button
-                      key={ct}
-                      type="button"
-                      onClick={() => onFulfilPhaseChange?.(ct)}
-                      className={`rounded px-2 py-1 text-xs font-medium ${
-                        active
-                          ? 'bg-sky-600 text-white'
-                          : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
-                      }`}
-                    >
-                      {done ? '✓ ' : ''}
-                      {ct === 'ebook' ? 'Ebook' : 'Audiobook'}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
             <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
@@ -1611,12 +1580,15 @@ const ReleaseModalSession = ({
           </header>
 
           {/* Scrollable content */}
-          <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div
+            ref={scrollContainerRef}
+            className="release-modal-scroll min-h-0 flex-1 overflow-y-auto"
+          >
             {/* Book summary - scrolls with content */}
             {!isRequestMode && (
               <div
                 ref={bookSummaryRef}
-                className="flex gap-4 border-b border-(--border-muted) px-5 py-4"
+                className="release-modal-summary flex gap-4 border-b border-(--border-muted) px-5 py-4"
               >
                 {book.preview ? (
                   <img
@@ -1856,426 +1828,197 @@ const ReleaseModalSession = ({
               </div>
             )}
 
-            {/* Source tabs + filters - sticky within scroll container */}
-            <div className="sticky top-0 z-10 border-b border-(--border-muted) bg-(--bg) sm:bg-(--bg-soft)">
-              {sourcesLoading && (
-                <div className="flex gap-1 px-5 py-2">
-                  <div className="h-10 w-32 animate-pulse rounded-sm bg-zinc-200 dark:bg-zinc-700" />
-                </div>
-              )}
-              {!sourcesLoading && allTabs.length === 0 && (
-                <div className="px-5 py-3 text-sm text-zinc-500 dark:text-zinc-400">
-                  {sourcesError || 'No release sources are available for this book.'}
-                </div>
-              )}
-              {!sourcesLoading && allTabs.length > 0 && (
-                <div
-                  className={`flex items-center px-5 ${allTabs.length > 1 ? 'flex-wrap sm:flex-nowrap' : ''}`}
-                >
-                  {/* Tabs - scrollable on narrow screens. With more than one source they get
+            {/* Releases column: beside the summary in the wide two-pane layout */}
+            <div
+              className={`release-modal-releases min-w-0 ${isRequestMode ? 'release-modal-releases-wide' : ''}`}
+            >
+              {/* Source tabs + filters - sticky within scroll container */}
+              <div className="sticky top-0 z-10 border-b border-(--border-muted) bg-(--bg) sm:bg-(--bg-soft)">
+                {sourcesLoading && (
+                  <div className="flex gap-1 px-5 py-2">
+                    <div className="h-10 w-32 animate-pulse rounded-sm bg-zinc-200 dark:bg-zinc-700" />
+                  </div>
+                )}
+                {!sourcesLoading && allTabs.length === 0 && (
+                  <div className="px-5 py-3 text-sm text-zinc-500 dark:text-zinc-400">
+                    {sourcesError || 'No release sources are available for this book.'}
+                  </div>
+                )}
+                {!sourcesLoading && allTabs.length > 0 && (
+                  <div
+                    className={`flex items-center px-5 ${allTabs.length > 1 ? 'flex-wrap sm:flex-nowrap' : ''}`}
+                  >
+                    {/* Tabs - scrollable on narrow screens. With more than one source they get
                       their own row on phones, because the controls would otherwise leave
                       them about 110px. */}
-                  <div
-                    ref={tabStripRef}
-                    className={`scrollbar-hide min-w-0 flex-1 overflow-x-auto ${allTabs.length > 1 ? 'basis-full sm:basis-0' : ''}`}
-                  >
-                    <div className="relative flex gap-1">
-                      {/* Sliding indicator */}
-                      <div
-                        className="absolute bottom-0 h-0.5 bg-emerald-600 transition-all duration-300 ease-out"
-                        style={{
-                          left: tabIndicatorStyle.left,
-                          width: tabIndicatorStyle.width,
-                        }}
-                      />
-                      {allTabs.map((tab) => (
-                        <button
-                          key={tab.name}
-                          type="button"
-                          ref={(el) => {
-                            tabRefs.current[tab.name] = el;
+                    <div
+                      ref={tabStripRef}
+                      className={`scrollbar-hide min-w-0 flex-1 overflow-x-auto ${allTabs.length > 1 ? 'basis-full sm:basis-0' : ''}`}
+                    >
+                      <div className="relative flex gap-1">
+                        {/* Sliding indicator */}
+                        <div
+                          className="absolute bottom-0 h-0.5 bg-emerald-600 transition-all duration-300 ease-out"
+                          style={{
+                            left: tabIndicatorStyle.left,
+                            width: tabIndicatorStyle.width,
                           }}
-                          onClick={(event) => selectTab(tab.name, event.currentTarget)}
-                          className={`border-b-2 border-transparent px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors ${
-                            activeTab === tab.name
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
-                          }`}
-                        >
-                          {tab.displayName}
-                        </button>
-                      ))}
+                        />
+                        {allTabs.map((tab) => (
+                          <button
+                            key={tab.name}
+                            type="button"
+                            ref={(el) => {
+                              tabRefs.current[tab.name] = el;
+                            }}
+                            onClick={(event) => selectTab(tab.name, event.currentTarget)}
+                            className={`border-b-2 border-transparent px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors ${
+                              activeTab === tab.name
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                            }`}
+                          >
+                            {tab.displayName}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
 
-                  {/* Results count from release sources. Deliberately not flex-1: a
+                    {/* Results count from release sources. Deliberately not flex-1: a
                       second growing child would halve the scrollable tab strip beside
                       it, and it would claim that space even on tabs whose source
                       reports no total (only direct_download does). Hidden below sm:
                       the label is ~150px and the full-screen mobile modal has no room
                       for it without pushing the tabs out of reach. */}
-                  <div className="hidden flex-none justify-center sm:flex">
-                    {(() => {
-                      const searchInfo = releasesBySource[activeTab]?.search_info?.[activeTab];
-                      const totalCount = searchInfo?.total_results;
-                      if (totalCount === undefined || totalCount === null || totalCount === 0)
-                        return null;
-                      const isCapped = totalCount === '500+';
-                      const totalCountNum = isCapped ? 500 : Number(totalCount);
-                      // AA-style: show page range + total
-                      if (totalCountNum === 1) {
+                    <div className="hidden flex-none justify-center sm:flex">
+                      {(() => {
+                        const searchInfo = releasesBySource[activeTab]?.search_info?.[activeTab];
+                        const totalCount = searchInfo?.total_results;
+                        if (totalCount === undefined || totalCount === null || totalCount === 0)
+                          return null;
+                        const isCapped = totalCount === '500+';
+                        const totalCountNum = isCapped ? 500 : Number(totalCount);
+                        // AA-style: show page range + total
+                        if (totalCountNum === 1) {
+                          return (
+                            <span className="mx-2 shrink-0 text-xs whitespace-nowrap text-gray-500 dark:text-gray-400">
+                              Result 1 (1 Total)
+                            </span>
+                          );
+                        }
+                        const shownEnd = Math.min(totalCountNum, 50);
+                        const totalStr = isCapped ? '500+' : String(totalCountNum);
                         return (
                           <span className="mx-2 shrink-0 text-xs whitespace-nowrap text-gray-500 dark:text-gray-400">
-                            Result 1 (1 Total)
+                            Results 1-{shownEnd} ({totalStr} Total)
                           </span>
                         );
-                      }
-                      const shownEnd = Math.min(totalCountNum, 50);
-                      const totalStr = isCapped ? '500+' : String(totalCountNum);
-                      return (
-                        <span className="mx-2 shrink-0 text-xs whitespace-nowrap text-gray-500 dark:text-gray-400">
-                          Results 1-{shownEnd} ({totalStr} Total)
-                        </span>
-                      );
-                    })()}
-                  </div>
+                      })()}
+                    </div>
 
-                  {/* Right: Controls */}
-                  <div className="ml-auto flex items-center gap-3 pr-1 pl-2">
-                    {/* Multi-book pack toggle (fallback for releases that can't be inspected) */}
-                    {!isCombinedMode && (
-                      <button
-                        type="button"
-                        onClick={() => setMultiBook((prev) => !prev)}
-                        className={`hover-surface relative rounded-full p-2.5 text-zinc-500 transition-colors dark:text-zinc-400 ${
-                          multiBook ? 'text-emerald-600 dark:text-emerald-400' : ''
-                        }`}
-                        aria-label="Multi-book pack"
-                        aria-pressed={multiBook}
-                        title="Multi-book pack: file each subfolder (or each file) as a separate book. Only needed when a release can't be inspected before download."
-                      >
-                        <svg
-                          className="h-4 w-4"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                          strokeWidth={1.5}
+                    {/* Right: Controls */}
+                    <div className="ml-auto flex items-center gap-3 pr-1 pl-2">
+                      {/* Multi-book pack toggle (fallback for releases that can't be inspected) */}
+                      {!isCombinedMode && (
+                        <button
+                          type="button"
+                          onClick={() => setMultiBook((prev) => !prev)}
+                          className={`hover-surface relative rounded-full p-2.5 text-zinc-500 transition-colors dark:text-zinc-400 ${
+                            multiBook ? 'text-emerald-600 dark:text-emerald-400' : ''
+                          }`}
+                          aria-label="Multi-book pack"
+                          aria-pressed={multiBook}
+                          title="Multi-book pack: file each subfolder (or each file) as a separate book. Only needed when a release can't be inspected before download."
                         >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M6.429 9.75 2.25 12l4.179 2.25m0-4.5 5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L21.75 12l-4.179 2.25m0 0 4.179 2.25L12 21.75 2.25 16.5l4.179-2.25m11.142 0-5.571 3-5.571-3"
-                          />
-                        </svg>
-                        {multiBook && (
-                          <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-500" />
-                        )}
-                      </button>
-                    )}
-
-                    {/* Format picker toggle: choose which formats of a release to download */}
-                    {!isCombinedMode && (
-                      <button
-                        type="button"
-                        onClick={() => setChooseFormats((prev) => !prev)}
-                        className={`hover-surface relative rounded-full p-2.5 text-zinc-500 transition-colors dark:text-zinc-400 ${
-                          chooseFormats ? 'text-emerald-600 dark:text-emerald-400' : ''
-                        }`}
-                        aria-label="Choose formats"
-                        aria-pressed={chooseFormats}
-                        title="Choose formats: when a release has several formats, pick which ones to download."
-                      >
-                        <svg
-                          className="h-4 w-4"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                          strokeWidth={1.5}
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75"
-                          />
-                        </svg>
-                        {chooseFormats && (
-                          <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-500" />
-                        )}
-                      </button>
-                    )}
-
-                    {/* Manual query button */}
-                    <button
-                      type="button"
-                      onClick={toggleManualQuery}
-                      className={`hover-surface rounded-full p-2.5 text-zinc-500 transition-colors dark:text-zinc-400 ${
-                        manualQuery.trim() ? 'text-emerald-600 dark:text-emerald-400' : ''
-                      }`}
-                      aria-label="Manual search query"
-                      title="Manual query"
-                    >
-                      <svg
-                        className="h-4 w-4"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                        strokeWidth={1.5}
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="m16.862 4.487 1.687-1.688a1.875 1.875 0 0 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10"
-                        />
-                      </svg>
-                    </button>
-
-                    {/* Sort dropdown - show if source has sort options or multiple formats */}
-                    {(allSortOptions.length > 0 || availableFormats.length > 1) && (
-                      <Dropdown
-                        align="right"
-                        widthClassName="w-auto shrink-0"
-                        panelClassName="w-48"
-                        renderTrigger={({ isOpen, toggle }) => (
-                          <button
-                            type="button"
-                            onClick={toggle}
-                            className={`hover-surface relative rounded-full p-2.5 text-zinc-500 transition-colors dark:text-zinc-400 ${
-                              isOpen ? 'bg-(--hover-surface)' : ''
-                            }`}
-                            aria-label="Sort releases"
+                          <svg
+                            className="h-4 w-4"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                            strokeWidth={1.5}
                           >
-                            <svg
-                              className="h-4 w-4"
-                              fill="none"
-                              stroke="currentColor"
-                              viewBox="0 0 24 24"
-                              strokeWidth={1.5}
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                d="M3 7.5 7.5 3m0 0L12 7.5M7.5 3v13.5m13.5 0L16.5 21m0 0L12 16.5m4.5 4.5V7.5"
-                              />
-                            </svg>
-                            {currentSort && (
-                              <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-500" />
-                            )}
-                          </button>
-                        )}
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M6.429 9.75 2.25 12l4.179 2.25m0-4.5 5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L21.75 12l-4.179 2.25m0 0 4.179 2.25L12 21.75 2.25 16.5l4.179-2.25m11.142 0-5.571 3-5.571-3"
+                            />
+                          </svg>
+                          {multiBook && (
+                            <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-500" />
+                          )}
+                        </button>
+                      )}
+
+                      {/* Format picker toggle: choose which formats of a release to download */}
+                      {!isCombinedMode && (
+                        <button
+                          type="button"
+                          onClick={() => setChooseFormats((prev) => !prev)}
+                          className={`hover-surface relative rounded-full p-2.5 text-zinc-500 transition-colors dark:text-zinc-400 ${
+                            chooseFormats ? 'text-emerald-600 dark:text-emerald-400' : ''
+                          }`}
+                          aria-label="Choose formats"
+                          aria-pressed={chooseFormats}
+                          title="Choose formats: when a release has several formats, pick which ones to download."
+                        >
+                          <svg
+                            className="h-4 w-4"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                            strokeWidth={1.5}
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75"
+                            />
+                          </svg>
+                          {chooseFormats && (
+                            <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-500" />
+                          )}
+                        </button>
+                      )}
+
+                      {/* Manual query button */}
+                      <button
+                        type="button"
+                        onClick={toggleManualQuery}
+                        className={`hover-surface rounded-full p-2.5 text-zinc-500 transition-colors dark:text-zinc-400 ${
+                          manualQuery.trim() ? 'text-emerald-600 dark:text-emerald-400' : ''
+                        }`}
+                        aria-label="Manual search query"
+                        title="Manual query"
                       >
-                        {({ close }) => (
-                          <div className="py-1">
-                            {/* Default option - book-title best match */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                handleSortChange(null, 'asc');
-                                setFormatSortExpanded(false);
-                                close();
-                              }}
-                              className={`hover-surface flex w-full items-center justify-between rounded px-3 py-2 text-left text-sm ${
-                                !currentSort
-                                  ? 'font-medium text-emerald-600 dark:text-emerald-400'
-                                  : 'text-zinc-700 dark:text-zinc-300'
-                              }`}
-                            >
-                              <span>Best Match (Default)</span>
-                              {!currentSort && (
-                                <svg
-                                  className="h-4 w-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                  strokeWidth={2}
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    d="m4.5 12.75 6 6 9-13.5"
-                                  />
-                                </svg>
-                              )}
-                            </button>
-                            {allSortOptions.map((opt) => {
-                              const isSelected = currentSort?.key === opt.sortKey;
-                              const direction = isSelected ? currentSort?.direction : null;
-                              return (
-                                <button
-                                  key={opt.sortKey}
-                                  type="button"
-                                  onClick={() => {
-                                    handleSortChange(opt.sortKey, opt.defaultDirection);
-                                    setFormatSortExpanded(false);
-                                    // Don't close - allow toggling direction
-                                    if (!isSelected) close();
-                                  }}
-                                  className={`hover-surface flex w-full items-center justify-between rounded px-3 py-2 text-left text-sm ${
-                                    isSelected
-                                      ? 'font-medium text-emerald-600 dark:text-emerald-400'
-                                      : 'text-zinc-700 dark:text-zinc-300'
-                                  }`}
-                                >
-                                  <span>{opt.label}</span>
-                                  {isSelected && direction && (
-                                    <svg
-                                      className="h-4 w-4"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      viewBox="0 0 24 24"
-                                      strokeWidth={2}
-                                    >
-                                      {direction === 'asc' ? (
-                                        <path
-                                          strokeLinecap="round"
-                                          strokeLinejoin="round"
-                                          d="M4.5 15.75l7.5-7.5 7.5 7.5"
-                                        />
-                                      ) : (
-                                        <path
-                                          strokeLinecap="round"
-                                          strokeLinejoin="round"
-                                          d="M19.5 8.25l-7.5 7.5-7.5-7.5"
-                                        />
-                                      )}
-                                    </svg>
-                                  )}
-                                </button>
-                              );
-                            })}
+                        <svg
+                          className="h-4 w-4"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                          strokeWidth={1.5}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="m16.862 4.487 1.687-1.688a1.875 1.875 0 0 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10"
+                          />
+                        </svg>
+                      </button>
 
-                            {/* Format priority sort sub-menu */}
-                            {availableFormats.length > 1 && (
-                              <>
-                                {allSortOptions.length > 0 && (
-                                  <div className="mx-2 my-1 border-t border-zinc-200 dark:border-zinc-700" />
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => setFormatSortExpanded((prev) => !prev)}
-                                  className={`hover-surface flex w-full items-center justify-between rounded px-3 py-2 text-left text-sm ${
-                                    currentSort?.key === FORMAT_SORT_KEY
-                                      ? 'font-medium text-emerald-600 dark:text-emerald-400'
-                                      : 'text-zinc-700 dark:text-zinc-300'
-                                  }`}
-                                >
-                                  <span>
-                                    Format
-                                    {currentSort?.key === FORMAT_SORT_KEY && currentSort.value
-                                      ? ` (${currentSort.value.toUpperCase()})`
-                                      : ''}
-                                  </span>
-                                  <svg
-                                    className={`h-4 w-4 transition-transform ${formatSortExpanded ? 'rotate-90' : ''}`}
-                                    fill="none"
-                                    stroke="currentColor"
-                                    viewBox="0 0 24 24"
-                                    strokeWidth={2}
-                                  >
-                                    <path
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      d="M8.25 4.5l7.5 7.5-7.5 7.5"
-                                    />
-                                  </svg>
-                                </button>
-                                {formatSortExpanded &&
-                                  availableFormats.map((fmt) => {
-                                    const isSelected =
-                                      currentSort?.key === FORMAT_SORT_KEY &&
-                                      currentSort.value === fmt;
-                                    const direction = isSelected ? currentSort?.direction : null;
-                                    return (
-                                      <button
-                                        key={fmt}
-                                        type="button"
-                                        onClick={() => {
-                                          handleSortChange(FORMAT_SORT_KEY, 'asc', fmt);
-                                          if (!isSelected) close();
-                                        }}
-                                        className={`hover-surface flex w-full items-center justify-between rounded py-1.5 pr-3 pl-6 text-left text-sm ${
-                                          isSelected
-                                            ? 'font-medium text-emerald-600 dark:text-emerald-400'
-                                            : 'text-zinc-700 dark:text-zinc-300'
-                                        }`}
-                                      >
-                                        <span>{fmt.toUpperCase()}</span>
-                                        {isSelected && direction && (
-                                          <svg
-                                            className="h-4 w-4"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            viewBox="0 0 24 24"
-                                            strokeWidth={2}
-                                          >
-                                            {direction === 'asc' ? (
-                                              <path
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                d="M4.5 15.75l7.5-7.5 7.5 7.5"
-                                              />
-                                            ) : (
-                                              <path
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                d="M19.5 8.25l-7.5 7.5-7.5-7.5"
-                                              />
-                                            )}
-                                          </svg>
-                                        )}
-                                      </button>
-                                    );
-                                  })}
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </Dropdown>
-                    )}
-
-                    {/* Filter funnel button - stays fixed */}
-                    {/* Only show filter button if source supports at least one filter type */}
-                    {((columnConfig.supported_filters?.includes('format') &&
-                      availableFormats.length > 0) ||
-                      (columnConfig.supported_filters?.includes('language') &&
-                        bookLanguages.length > 0) ||
-                      (columnConfig.supported_filters?.includes('indexer') &&
-                        availableIndexers.length > 1)) && (
-                      <Dropdown
-                        align="right"
-                        widthClassName="w-auto shrink-0"
-                        panelClassName="w-56"
-                        noScrollLimit
-                        renderTrigger={({ isOpen, toggle }) => {
-                          // Active filter: format is set, language is not default, or indexers differ from defaults
-                          const hasLanguageFilter = !(
-                            languageFilter.length === 1 &&
-                            languageFilter[0] === LANGUAGE_OPTION_DEFAULT
-                          );
-                          const supportsIndexerFilter =
-                            columnConfig.supported_filters?.includes('indexer');
-                          // Check if indexer filter differs from defaults (only after initialization)
-                          // Don't show dot while loading or before filter is initialized from defaults
-                          const hasResults = releasesBySource[activeTab]?.releases !== undefined;
-                          const isInitialized = isIndexerFilterInitialized(activeTab);
-                          const defaultIndexers = columnConfig.default_indexers ?? [];
-                          const indexersMatchDefault =
-                            indexerFilter.length === defaultIndexers.length &&
-                            indexerFilter.every((idx) => defaultIndexers.includes(idx));
-                          const hasIndexerFilter =
-                            supportsIndexerFilter &&
-                            hasResults &&
-                            isInitialized &&
-                            !indexersMatchDefault;
-                          const hasActiveFilter =
-                            formatFilter !== '' || hasLanguageFilter || hasIndexerFilter;
-                          return (
+                      {/* Sort dropdown - show if source has sort options or multiple formats */}
+                      {(allSortOptions.length > 0 || availableFormats.length > 1) && (
+                        <Dropdown
+                          align="right"
+                          widthClassName="w-auto shrink-0"
+                          panelClassName="w-48"
+                          renderTrigger={({ isOpen, toggle }) => (
                             <button
                               type="button"
                               onClick={toggle}
                               className={`hover-surface relative rounded-full p-2.5 text-zinc-500 transition-colors dark:text-zinc-400 ${
                                 isOpen ? 'bg-(--hover-surface)' : ''
                               }`}
-                              aria-label="Filter releases"
+                              aria-label="Sort releases"
                             >
                               <svg
                                 className="h-4 w-4"
@@ -2287,267 +2030,505 @@ const ReleaseModalSession = ({
                                 <path
                                   strokeLinecap="round"
                                   strokeLinejoin="round"
-                                  d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 0 1-.659 1.591l-5.432 5.432a2.25 2.25 0 0 0-.659 1.591v2.927a2.25 2.25 0 0 1-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 0 0-.659-1.591L3.659 7.409A2.25 2.25 0 0 1 3 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0 1 12 3Z"
+                                  d="M3 7.5 7.5 3m0 0L12 7.5M7.5 3v13.5m13.5 0L16.5 21m0 0L12 16.5m4.5 4.5V7.5"
                                 />
                               </svg>
-                              {hasActiveFilter && (
+                              {currentSort && (
                                 <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-500" />
                               )}
                             </button>
-                          );
-                        }}
-                      >
-                        {({ close }) => (
-                          <div className="space-y-4 p-4">
-                            {columnConfig.supported_filters?.includes('format') &&
-                              availableFormats.length > 0 && (
-                                <DropdownList
-                                  label="Format"
-                                  options={formatOptions}
-                                  value={formatFilter}
-                                  onChange={(val) =>
-                                    setFormatFilter(typeof val === 'string' ? val : (val[0] ?? ''))
-                                  }
-                                  placeholder="All Formats"
-                                />
-                              )}
-                            {columnConfig.supported_filters?.includes('language') && (
-                              <LanguageMultiSelect
-                                label="Language"
-                                options={bookLanguages}
-                                value={languageFilter}
-                                onChange={setLanguageFilter}
-                                defaultLanguageCodes={defaultLanguages}
-                              />
-                            )}
-                            {columnConfig.supported_filters?.includes('indexer') &&
-                              availableIndexers.length > 1 && (
-                                <DropdownList
-                                  label="Indexers"
-                                  options={availableIndexers.map((idx) => ({
-                                    value: idx,
-                                    label: idx,
-                                  }))}
-                                  multiple
-                                  value={indexerFilter}
-                                  onChange={(val) => {
-                                    let nextIndexerFilter: string[] = [];
-                                    if (Array.isArray(val)) {
-                                      nextIndexerFilter = val;
-                                    } else if (val) {
-                                      nextIndexerFilter = [val];
-                                    }
-                                    setIndexerFilter(nextIndexerFilter);
-                                  }}
-                                  placeholder="All Indexers"
-                                />
-                              )}
-                            {/* Apply button - re-fetch when the source supports server-side filters */}
-                            {(columnConfig.supported_filters?.includes('language') ||
-                              columnConfig.supported_filters?.includes('indexer')) && (
+                          )}
+                        >
+                          {({ close }) => (
+                            <div className="py-1">
+                              {/* Default option - book-title best match */}
                               <button
                                 type="button"
                                 onClick={() => {
+                                  handleSortChange(null, 'asc');
+                                  setFormatSortExpanded(false);
                                   close();
-                                  applyCurrentFilters();
                                 }}
-                                className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
+                                className={`hover-surface flex w-full items-center justify-between rounded px-3 py-2 text-left text-sm ${
+                                  !currentSort
+                                    ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                                    : 'text-zinc-700 dark:text-zinc-300'
+                                }`}
                               >
-                                Apply
+                                <span>Best Match (Default)</span>
+                                {!currentSort && (
+                                  <svg
+                                    className="h-4 w-4"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    viewBox="0 0 24 24"
+                                    strokeWidth={2}
+                                  >
+                                    <path
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      d="m4.5 12.75 6 6 9-13.5"
+                                    />
+                                  </svg>
+                                )}
                               </button>
-                            )}
+                              {allSortOptions.map((opt) => {
+                                const isSelected = currentSort?.key === opt.sortKey;
+                                const direction = isSelected ? currentSort?.direction : null;
+                                return (
+                                  <button
+                                    key={opt.sortKey}
+                                    type="button"
+                                    onClick={() => {
+                                      handleSortChange(opt.sortKey, opt.defaultDirection);
+                                      setFormatSortExpanded(false);
+                                      // Don't close - allow toggling direction
+                                      if (!isSelected) close();
+                                    }}
+                                    className={`hover-surface flex w-full items-center justify-between rounded px-3 py-2 text-left text-sm ${
+                                      isSelected
+                                        ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                                        : 'text-zinc-700 dark:text-zinc-300'
+                                    }`}
+                                  >
+                                    <span>{opt.label}</span>
+                                    {isSelected && direction && (
+                                      <svg
+                                        className="h-4 w-4"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        viewBox="0 0 24 24"
+                                        strokeWidth={2}
+                                      >
+                                        {direction === 'asc' ? (
+                                          <path
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            d="M4.5 15.75l7.5-7.5 7.5 7.5"
+                                          />
+                                        ) : (
+                                          <path
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            d="M19.5 8.25l-7.5 7.5-7.5-7.5"
+                                          />
+                                        )}
+                                      </svg>
+                                    )}
+                                  </button>
+                                );
+                              })}
+
+                              {/* Format priority sort sub-menu */}
+                              {availableFormats.length > 1 && (
+                                <>
+                                  {allSortOptions.length > 0 && (
+                                    <div className="mx-2 my-1 border-t border-zinc-200 dark:border-zinc-700" />
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setFormatSortExpanded((prev) => !prev)}
+                                    className={`hover-surface flex w-full items-center justify-between rounded px-3 py-2 text-left text-sm ${
+                                      currentSort?.key === FORMAT_SORT_KEY
+                                        ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                                        : 'text-zinc-700 dark:text-zinc-300'
+                                    }`}
+                                  >
+                                    <span>
+                                      Format
+                                      {currentSort?.key === FORMAT_SORT_KEY && currentSort.value
+                                        ? ` (${currentSort.value.toUpperCase()})`
+                                        : ''}
+                                    </span>
+                                    <svg
+                                      className={`h-4 w-4 transition-transform ${formatSortExpanded ? 'rotate-90' : ''}`}
+                                      fill="none"
+                                      stroke="currentColor"
+                                      viewBox="0 0 24 24"
+                                      strokeWidth={2}
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        d="M8.25 4.5l7.5 7.5-7.5 7.5"
+                                      />
+                                    </svg>
+                                  </button>
+                                  {formatSortExpanded &&
+                                    availableFormats.map((fmt) => {
+                                      const isSelected =
+                                        currentSort?.key === FORMAT_SORT_KEY &&
+                                        currentSort.value === fmt;
+                                      const direction = isSelected ? currentSort?.direction : null;
+                                      return (
+                                        <button
+                                          key={fmt}
+                                          type="button"
+                                          onClick={() => {
+                                            handleSortChange(FORMAT_SORT_KEY, 'asc', fmt);
+                                            if (!isSelected) close();
+                                          }}
+                                          className={`hover-surface flex w-full items-center justify-between rounded py-1.5 pr-3 pl-6 text-left text-sm ${
+                                            isSelected
+                                              ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                                              : 'text-zinc-700 dark:text-zinc-300'
+                                          }`}
+                                        >
+                                          <span>{fmt.toUpperCase()}</span>
+                                          {isSelected && direction && (
+                                            <svg
+                                              className="h-4 w-4"
+                                              fill="none"
+                                              stroke="currentColor"
+                                              viewBox="0 0 24 24"
+                                              strokeWidth={2}
+                                            >
+                                              {direction === 'asc' ? (
+                                                <path
+                                                  strokeLinecap="round"
+                                                  strokeLinejoin="round"
+                                                  d="M4.5 15.75l7.5-7.5 7.5 7.5"
+                                                />
+                                              ) : (
+                                                <path
+                                                  strokeLinecap="round"
+                                                  strokeLinejoin="round"
+                                                  d="M19.5 8.25l-7.5 7.5-7.5-7.5"
+                                                />
+                                              )}
+                                            </svg>
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </Dropdown>
+                      )}
+
+                      {/* Filter funnel button - stays fixed */}
+                      {/* Only show filter button if source supports at least one filter type */}
+                      {((columnConfig.supported_filters?.includes('format') &&
+                        availableFormats.length > 0) ||
+                        (columnConfig.supported_filters?.includes('language') &&
+                          bookLanguages.length > 0) ||
+                        (columnConfig.supported_filters?.includes('indexer') &&
+                          availableIndexers.length > 1)) && (
+                        <Dropdown
+                          align="right"
+                          widthClassName="w-auto shrink-0"
+                          panelClassName="w-56"
+                          noScrollLimit
+                          renderTrigger={({ isOpen, toggle }) => {
+                            // Active filter: format is set, language is not default, or indexers differ from defaults
+                            const hasLanguageFilter = !(
+                              languageFilter.length === 1 &&
+                              languageFilter[0] === LANGUAGE_OPTION_DEFAULT
+                            );
+                            const supportsIndexerFilter =
+                              columnConfig.supported_filters?.includes('indexer');
+                            // Check if indexer filter differs from defaults (only after initialization)
+                            // Don't show dot while loading or before filter is initialized from defaults
+                            const hasResults = releasesBySource[activeTab]?.releases !== undefined;
+                            const isInitialized = isIndexerFilterInitialized(activeTab);
+                            const defaultIndexers = columnConfig.default_indexers ?? [];
+                            const indexersMatchDefault =
+                              indexerFilter.length === defaultIndexers.length &&
+                              indexerFilter.every((idx) => defaultIndexers.includes(idx));
+                            const hasIndexerFilter =
+                              supportsIndexerFilter &&
+                              hasResults &&
+                              isInitialized &&
+                              !indexersMatchDefault;
+                            const hasActiveFilter =
+                              formatFilter !== '' || hasLanguageFilter || hasIndexerFilter;
+                            return (
+                              <button
+                                type="button"
+                                onClick={toggle}
+                                className={`hover-surface relative rounded-full p-2.5 text-zinc-500 transition-colors dark:text-zinc-400 ${
+                                  isOpen ? 'bg-(--hover-surface)' : ''
+                                }`}
+                                aria-label="Filter releases"
+                              >
+                                <svg
+                                  className="h-4 w-4"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  viewBox="0 0 24 24"
+                                  strokeWidth={1.5}
+                                >
+                                  <path
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 0 1-.659 1.591l-5.432 5.432a2.25 2.25 0 0 0-.659 1.591v2.927a2.25 2.25 0 0 1-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 0 0-.659-1.591L3.659 7.409A2.25 2.25 0 0 1 3 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0 1 12 3Z"
+                                  />
+                                </svg>
+                                {hasActiveFilter && (
+                                  <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-500" />
+                                )}
+                              </button>
+                            );
+                          }}
+                        >
+                          {({ close }) => (
+                            <div className="space-y-4 p-4">
+                              {columnConfig.supported_filters?.includes('format') &&
+                                availableFormats.length > 0 && (
+                                  <DropdownList
+                                    label="Format"
+                                    options={formatOptions}
+                                    value={formatFilter}
+                                    onChange={(val) =>
+                                      setFormatFilter(
+                                        typeof val === 'string' ? val : (val[0] ?? ''),
+                                      )
+                                    }
+                                    placeholder="All Formats"
+                                  />
+                                )}
+                              {columnConfig.supported_filters?.includes('language') && (
+                                <LanguageMultiSelect
+                                  label="Language"
+                                  options={bookLanguages}
+                                  value={languageFilter}
+                                  onChange={setLanguageFilter}
+                                  defaultLanguageCodes={defaultLanguages}
+                                />
+                              )}
+                              {columnConfig.supported_filters?.includes('indexer') &&
+                                availableIndexers.length > 1 && (
+                                  <DropdownList
+                                    label="Indexers"
+                                    options={availableIndexers.map((idx) => ({
+                                      value: idx,
+                                      label: idx,
+                                    }))}
+                                    multiple
+                                    value={indexerFilter}
+                                    onChange={(val) => {
+                                      let nextIndexerFilter: string[] = [];
+                                      if (Array.isArray(val)) {
+                                        nextIndexerFilter = val;
+                                      } else if (val) {
+                                        nextIndexerFilter = [val];
+                                      }
+                                      setIndexerFilter(nextIndexerFilter);
+                                    }}
+                                    placeholder="All Indexers"
+                                  />
+                                )}
+                              {/* Apply button - re-fetch when the source supports server-side filters */}
+                              {(columnConfig.supported_filters?.includes('language') ||
+                                columnConfig.supported_filters?.includes('indexer')) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    close();
+                                    applyCurrentFilters();
+                                  }}
+                                  className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
+                                >
+                                  Apply
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </Dropdown>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Manual query panel (below source tabs) */}
+              {showManualQuery && (
+                <div className="border-b border-(--border-muted) bg-(--bg) px-5 py-3 sm:bg-(--bg-soft)">
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      runManualSearch();
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={manualQuery}
+                      onChange={(e) => setManualQuery(e.target.value)}
+                      placeholder="Type a custom search query (overrides all sources)"
+                      aria-label="Custom search query"
+                      className="w-full rounded-lg border border-(--border-muted) bg-(--bg) px-3 py-2 text-sm text-(--text)"
+                    />
+                    <button
+                      type="submit"
+                      disabled={currentTabLoading || !manualQuery.trim()}
+                      className={`rounded-lg px-3 py-2 text-sm font-medium text-white transition-colors ${
+                        currentTabLoading || !manualQuery.trim()
+                          ? 'cursor-not-allowed bg-emerald-600/60'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
+                    >
+                      {currentTabLoading ? 'Searching…' : 'Search'}
+                    </button>
+                  </form>
+                  <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+                    Manual query overrides ISBN/title/author/language expansion.
+                  </p>
+                </div>
+              )}
+
+              {/* Release list content */}
+              <div className="min-h-[200px]">
+                {(() => {
+                  if (formatReview) {
+                    return (
+                      <FormatReviewPanel
+                        release={formatReview.release}
+                        groups={formatReview.groups}
+                        onBack={() => setFormatReview(null)}
+                        onConfirm={handleFormatConfirm}
+                        isSubmitting={packSubmitting}
+                      />
+                    );
+                  }
+                  if (packReview) {
+                    return (
+                      <PackReviewPanel
+                        release={packReview.release}
+                        plan={packReview.plan}
+                        books={packReview.books}
+                        onChange={(books) => setPackReview({ ...packReview, books })}
+                        onBack={() => setPackReview(null)}
+                        onConfirm={handlePackConfirm}
+                        isSubmitting={packSubmitting}
+                      />
+                    );
+                  }
+                  if (sourcesLoading) {
+                    return <ReleaseSkeleton />;
+                  }
+                  if (sourcesError) {
+                    return <ErrorState message={sourcesError} />;
+                  }
+                  if (!hasActiveTab) {
+                    return <EmptyState message="No release sources are available for this book." />;
+                  }
+                  if (isInitialLoading && filteredReleases.length === 0) {
+                    return <ReleaseSkeleton />;
+                  }
+                  if (currentTabError) {
+                    return <ErrorState message={currentTabError} />;
+                  }
+                  if (filteredReleases.length === 0 && !currentTabLoading) {
+                    return (
+                      <>
+                        <EmptyState message={emptyStateMessage} />
+                        {/* Action button - plugin-defined or default expand search */}
+                        {(columnConfig.action_button ||
+                          (!expandedBySource[activeTab] &&
+                            releasesBySource[activeTab]?.search_info?.[activeTab]?.search_type &&
+                            !['title_author', 'expanded'].includes(
+                              releasesBySource[activeTab]?.search_info?.[activeTab]?.search_type ??
+                                '',
+                            ))) && (
+                          <div className="py-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void expandSearch();
+                              }}
+                              className="hover-action rounded-full px-3 py-1.5 text-sm text-zinc-500 transition-all duration-200 dark:text-zinc-400"
+                            >
+                              {columnConfig.action_button?.label ?? 'Expand search'}
+                            </button>
                           </div>
                         )}
-                      </Dropdown>
+                      </>
+                    );
+                  }
+
+                  return (
+                    <>
+                      {/* Key includes filter to force remount when filter changes */}
+                      <div
+                        key={`releases-${formatFilter}-${languageFilter.join(',')}`}
+                        className="divide-y divide-zinc-200/60 dark:divide-zinc-800/60"
+                      >
+                        {filteredReleases.map((release, index) => (
+                          <ReleaseRow
+                            key={`${release.source}-${release.source_id}`}
+                            release={release}
+                            index={index}
+                            onDownload={() => handleReleaseAction(release)}
+                            buttonState={getButtonState(release)}
+                            columns={columnConfig.columns}
+                            gridTemplate={columnConfig.grid_template}
+                            leadingCell={columnConfig.leading_cell}
+                            onlineServers={columnConfig.online_servers}
+                            showReleaseSourceLinks={showReleaseSourceLinks}
+                            selectionMode={isCombinedMode}
+                            isSelected={
+                              isCombinedMode && selectedRelease?.source_id === release.source_id
+                            }
+                            onSelect={
+                              isCombinedMode ? () => setSelectedRelease(release) : undefined
+                            }
+                          />
+                        ))}
+                      </div>
+                      {/* Action button - plugin-defined or default expand search */}
+                      {!currentTabLoading &&
+                        (columnConfig.action_button ||
+                          (!expandedBySource[activeTab] &&
+                            releasesBySource[activeTab]?.search_info?.[activeTab]?.search_type &&
+                            !['title_author', 'expanded'].includes(
+                              releasesBySource[activeTab]?.search_info?.[activeTab]?.search_type ??
+                                '',
+                            ))) && (
+                          <div
+                            className="animate-pop-up py-3 text-center"
+                            style={{
+                              animationDelay: `${filteredReleases.length * 30}ms`,
+                              animationFillMode: 'both',
+                            }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void expandSearch();
+                              }}
+                              className="hover-action rounded-full px-3 py-1.5 text-sm text-zinc-500 transition-all duration-200 dark:text-zinc-400"
+                            >
+                              {columnConfig.action_button?.label ?? 'Expand search'}
+                            </button>
+                          </div>
+                        )}
+                      {/* Expanding search - show skeleton below existing results */}
+                      {currentTabLoading && filteredReleases.length > 0 && <ReleaseSkeleton />}
+                    </>
+                  );
+                })()}
+              </div>
+
+              {/* Sticky search status indicator - stays at bottom of visible scroll area */}
+              {searchStatus && searchStatus.source === activeTab && currentTabLoading && (
+                <div className="pointer-events-none sticky bottom-0 z-10 flex items-center justify-center pt-2 pb-4">
+                  <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm text-zinc-500 shadow-lg dark:text-zinc-400">
+                    {searchStatus.phase !== 'complete' && searchStatus.phase !== 'error' && (
+                      <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
                     )}
+                    {searchStatus.message}
                   </div>
                 </div>
               )}
             </div>
-
-            {/* Manual query panel (below source tabs) */}
-            {showManualQuery && (
-              <div className="border-b border-(--border-muted) bg-(--bg) px-5 py-3 sm:bg-(--bg-soft)">
-                <form
-                  className="flex items-center gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    runManualSearch();
-                  }}
-                >
-                  <input
-                    type="text"
-                    value={manualQuery}
-                    onChange={(e) => setManualQuery(e.target.value)}
-                    placeholder="Type a custom search query (overrides all sources)"
-                    aria-label="Custom search query"
-                    className="w-full rounded-lg border border-(--border-muted) bg-(--bg) px-3 py-2 text-sm text-(--text)"
-                  />
-                  <button
-                    type="submit"
-                    disabled={currentTabLoading || !manualQuery.trim()}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium text-white transition-colors ${
-                      currentTabLoading || !manualQuery.trim()
-                        ? 'cursor-not-allowed bg-emerald-600/60'
-                        : 'bg-emerald-600 hover:bg-emerald-700'
-                    }`}
-                  >
-                    {currentTabLoading ? 'Searching…' : 'Search'}
-                  </button>
-                </form>
-                <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-                  Manual query overrides ISBN/title/author/language expansion.
-                </p>
-              </div>
-            )}
-
-            {/* Release list content */}
-            <div className="min-h-[200px]">
-              {(() => {
-                if (formatReview) {
-                  return (
-                    <FormatReviewPanel
-                      release={formatReview.release}
-                      groups={formatReview.groups}
-                      onBack={() => setFormatReview(null)}
-                      onConfirm={handleFormatConfirm}
-                      isSubmitting={packSubmitting}
-                    />
-                  );
-                }
-                if (packReview) {
-                  return (
-                    <PackReviewPanel
-                      release={packReview.release}
-                      plan={packReview.plan}
-                      books={packReview.books}
-                      onChange={(books) => setPackReview({ ...packReview, books })}
-                      onBack={() => setPackReview(null)}
-                      onConfirm={handlePackConfirm}
-                      isSubmitting={packSubmitting}
-                    />
-                  );
-                }
-                if (sourcesLoading) {
-                  return <ReleaseSkeleton />;
-                }
-                if (sourcesError) {
-                  return <ErrorState message={sourcesError} />;
-                }
-                if (!hasActiveTab) {
-                  return <EmptyState message="No release sources are available for this book." />;
-                }
-                if (isInitialLoading && filteredReleases.length === 0) {
-                  return <ReleaseSkeleton />;
-                }
-                if (currentTabError) {
-                  return <ErrorState message={currentTabError} />;
-                }
-                if (filteredReleases.length === 0 && !currentTabLoading) {
-                  return (
-                    <>
-                      <EmptyState message={emptyStateMessage} />
-                      {/* Action button - plugin-defined or default expand search */}
-                      {(columnConfig.action_button ||
-                        (!expandedBySource[activeTab] &&
-                          releasesBySource[activeTab]?.search_info?.[activeTab]?.search_type &&
-                          !['title_author', 'expanded'].includes(
-                            releasesBySource[activeTab]?.search_info?.[activeTab]?.search_type ??
-                              '',
-                          ))) && (
-                        <div className="py-3 text-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void expandSearch();
-                            }}
-                            className="hover-action rounded-full px-3 py-1.5 text-sm text-zinc-500 transition-all duration-200 dark:text-zinc-400"
-                          >
-                            {columnConfig.action_button?.label ?? 'Expand search'}
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  );
-                }
-
-                return (
-                  <>
-                    {/* Key includes filter to force remount when filter changes */}
-                    <div
-                      key={`releases-${formatFilter}-${languageFilter.join(',')}`}
-                      className="divide-y divide-zinc-200/60 dark:divide-zinc-800/60"
-                    >
-                      {filteredReleases.map((release, index) => (
-                        <ReleaseRow
-                          key={`${release.source}-${release.source_id}`}
-                          release={release}
-                          index={index}
-                          onDownload={() => handleReleaseAction(release)}
-                          buttonState={getButtonState(release)}
-                          columns={columnConfig.columns}
-                          gridTemplate={columnConfig.grid_template}
-                          leadingCell={columnConfig.leading_cell}
-                          onlineServers={columnConfig.online_servers}
-                          showReleaseSourceLinks={showReleaseSourceLinks}
-                          selectionMode={isCombinedMode}
-                          isSelected={
-                            isCombinedMode && selectedRelease?.source_id === release.source_id
-                          }
-                          onSelect={isCombinedMode ? () => setSelectedRelease(release) : undefined}
-                        />
-                      ))}
-                    </div>
-                    {/* Action button - plugin-defined or default expand search */}
-                    {!currentTabLoading &&
-                      (columnConfig.action_button ||
-                        (!expandedBySource[activeTab] &&
-                          releasesBySource[activeTab]?.search_info?.[activeTab]?.search_type &&
-                          !['title_author', 'expanded'].includes(
-                            releasesBySource[activeTab]?.search_info?.[activeTab]?.search_type ??
-                              '',
-                          ))) && (
-                        <div
-                          className="animate-pop-up py-3 text-center"
-                          style={{
-                            animationDelay: `${filteredReleases.length * 30}ms`,
-                            animationFillMode: 'both',
-                          }}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void expandSearch();
-                            }}
-                            className="hover-action rounded-full px-3 py-1.5 text-sm text-zinc-500 transition-all duration-200 dark:text-zinc-400"
-                          >
-                            {columnConfig.action_button?.label ?? 'Expand search'}
-                          </button>
-                        </div>
-                      )}
-                    {/* Expanding search - show skeleton below existing results */}
-                    {currentTabLoading && filteredReleases.length > 0 && <ReleaseSkeleton />}
-                  </>
-                );
-              })()}
-            </div>
-
-            {/* Sticky search status indicator - stays at bottom of visible scroll area */}
-            {searchStatus && searchStatus.source === activeTab && currentTabLoading && (
-              <div className="pointer-events-none sticky bottom-0 z-10 flex items-center justify-center pt-2 pb-4">
-                <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm text-zinc-500 shadow-lg dark:text-zinc-400">
-                  {searchStatus.phase !== 'complete' && searchStatus.phase !== 'error' && (
-                    <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                  )}
-                  {searchStatus.message}
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Combined mode footer */}
           {isCombinedMode && (
-            <div className="border-t border-(--border-muted) bg-(--bg) px-5 py-4 sm:bg-(--bg-soft)">
+            <div className="release-modal-footer border-t border-(--border-muted) bg-(--bg) px-5 py-4 sm:bg-(--bg-soft)">
               <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                 {/* Phase indicators with live selection chips */}
                 <div className="flex min-w-0 flex-col items-start gap-1 text-sm sm:flex-row sm:items-center sm:gap-3">
