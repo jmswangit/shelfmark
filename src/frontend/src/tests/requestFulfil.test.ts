@@ -18,7 +18,7 @@ describe('requestFulfil.bookFromRequestData', () => {
       source_url: 'https://openlibrary.org/books/ol-123',
     });
 
-    expect(book.id).toBe('ol-123');
+    expect(book.id).toBe('openlibrary:ol-123');
     expect(book.title).toBe('The Pragmatic Programmer');
     expect(book.author).toBe('Andrew Hunt');
     expect(book.source).toBe('direct_download');

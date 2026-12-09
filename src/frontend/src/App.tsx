@@ -2798,7 +2798,9 @@ function App() {
                   : handleSearchSeries
               }
               defaultShowManualQuery={
-                isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'
+                !activeReleaseBook?.provider ||
+                !activeReleaseBook?.provider_id ||
+                activeReleaseBook?.provider === 'manual'
               }
               isRequestMode={isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'}
               showReleaseSourceLinks={config?.show_release_source_links !== false}

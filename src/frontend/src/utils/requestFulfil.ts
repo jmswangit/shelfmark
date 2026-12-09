@@ -32,15 +32,16 @@ const asRecord = (value: Record<string, unknown> | null | undefined): Record<str
 
 export const bookFromRequestData = (bookData: Record<string, unknown> | null | undefined): Book => {
   const row = asRecord(bookData);
+  const provider = toOptionalText(row.provider);
   const providerId = toOptionalText(row.provider_id);
   const title = toOptionalText(row.title) || 'Unknown title';
 
   return {
-    id: providerId || title || 'request',
+    id: provider && providerId ? `${provider}:${providerId}` : providerId || title || 'request',
     title,
     author: toOptionalText(row.author) || 'Unknown author',
     source: toOptionalText(row.source),
-    provider: toOptionalText(row.provider),
+    provider,
     provider_id: providerId,
     preview: toOptionalText(row.preview),
     year: toOptionalText(row.year),
