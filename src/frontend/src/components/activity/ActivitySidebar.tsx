@@ -495,7 +495,7 @@ export const ActivitySidebar = ({
   const panel = (
     <>
       <div
-        className="px-4 pt-4 pb-0"
+        className="duo-corner-pad px-4 pt-4 pb-0"
         style={{
           borderColor: 'var(--border-muted)',
           paddingTop: 'calc(1rem + env(safe-area-inset-top))',

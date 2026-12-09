@@ -12,7 +12,7 @@ export const SettingsHeader = ({
   onClose,
 }: SettingsHeaderProps) => (
   <header
-    className="flex shrink-0 items-center gap-3 border-b border-(--border-muted) px-5 py-4"
+    className="duo-corner-pad flex shrink-0 items-center gap-3 border-b border-(--border-muted) px-5 py-4"
     style={{ paddingTop: 'calc(1rem + env(safe-area-inset-top))' }}
   >
     {showBack && (

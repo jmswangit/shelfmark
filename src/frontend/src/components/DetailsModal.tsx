@@ -176,7 +176,7 @@ export const DetailsModal = ({
         aria-labelledby={titleId}
       >
         <div className="flex h-full flex-col overflow-hidden rounded-none border-0 border-(--border-muted) bg-(--bg) text-(--text) shadow-none sm:h-[90vh] sm:max-h-[90vh] sm:rounded-2xl sm:border sm:bg-(--bg-soft) sm:shadow-2xl">
-          <header className="flex items-start gap-4 border-b border-(--border-muted) bg-(--bg) px-5 py-4 sm:bg-(--bg-soft)">
+          <header className="duo-corner-pad flex items-start gap-4 border-b border-(--border-muted) bg-(--bg) px-5 py-4 sm:bg-(--bg-soft)">
             <div className="flex-1 space-y-1">
               <p className="text-xs tracking-wide text-gray-500 uppercase dark:text-gray-400">
                 Book
