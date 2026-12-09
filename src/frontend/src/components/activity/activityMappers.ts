@@ -230,6 +230,11 @@ export const requestToActivityItem = (
     ? Date.parse(record.created_at)
     : 0;
 
+  const pill = buildFormatPill(
+    toOptionalText(record.content_type || bookData.content_type),
+    record.request_level === 'release' ? toOptionalText(releaseData.format) : undefined,
+  );
+
   return {
     id: `request-${record.id}`,
     kind: 'request',
@@ -238,10 +243,9 @@ export const requestToActivityItem = (
     author: toText(bookData.author ?? releaseData.author, 'Unknown author'),
     preview: toOptionalText(bookData.preview) || toOptionalText(releaseData.preview),
     metaLine: buildRequestMetaLine(record, bookData, releaseData, viewerRole),
-    formatPill: buildFormatPill(
-      toOptionalText(record.content_type || bookData.content_type),
-      record.request_level === 'release' ? toOptionalText(releaseData.format) : undefined,
-    ),
+    // No ebook pill on request cards (books are ebooks by default);
+    // audiobook requests keep their violet pill.
+    formatPill: pill?.kind === 'ebook' ? undefined : pill,
     statusLabel: STATUS_LABELS[visualStatus],
     adminNote: toOptionalText(record.admin_note),
     timestamp,
