@@ -74,7 +74,7 @@ interface CombinedModeConfig {
   stagedAudiobookRelease: Release | null;
   onNext?: (release: Release | null) => void;
   onBack?: (audiobookRelease: Release | null) => void;
-  onDownload?: (release: Release | null) => void;
+  onDownload?: (release: Release | null) => void | Promise<void>;
   onClearSelection?: (contentType: ContentType) => void;
 }
 
@@ -788,6 +788,7 @@ const ReleaseModalSession = ({
       : supportedFormats;
   const [isRequestingBook, setIsRequestingBook] = useState(false);
   const [selectedRelease, setSelectedRelease] = useState<Release | null>(null);
+  const [combinedSubmitting, setCombinedSubmitting] = useState(false);
   // Multi-book packs: `multiBook` is the manual header toggle (heuristic split for
   // releases we can't inspect); `packReview` holds an inspected pack awaiting approval.
   const [multiBook, setMultiBook] = useState(false);
@@ -2589,21 +2590,36 @@ const ReleaseModalSession = ({
                     <button
                       type="button"
                       onClick={() => {
-                        if (selectedRelease) {
-                          onCombinedDownload(selectedRelease);
-                        } else if (canCompleteCombinedAction) {
-                          onCombinedDownload(null);
-                        }
+                        void (async () => {
+                          if (combinedSubmitting) {
+                            return;
+                          }
+                          const picked =
+                            selectedRelease ?? (canCompleteCombinedAction ? null : undefined);
+                          if (picked === undefined) {
+                            return;
+                          }
+                          setCombinedSubmitting(true);
+                          try {
+                            await onCombinedDownload(picked);
+                          } catch {
+                            // Callers surface their own errors (toast/status).
+                          } finally {
+                            setCombinedSubmitting(false);
+                          }
+                        })();
                       }}
-                      disabled={!canCompleteCombinedAction}
+                      disabled={!canCompleteCombinedAction || combinedSubmitting}
                       className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {getCombinedDownloadLabel(
-                        combinedFooterEbookMode,
-                        combinedFooterAudiobookMode,
-                        hasCombinedEbookAction,
-                        hasCombinedAudiobookAction,
-                      )}
+                      {combinedSubmitting
+                        ? 'Working…'
+                        : getCombinedDownloadLabel(
+                            combinedFooterEbookMode,
+                            combinedFooterAudiobookMode,
+                            hasCombinedEbookAction,
+                            hasCombinedAudiobookAction,
+                          )}
                     </button>
                   )}
                 </div>

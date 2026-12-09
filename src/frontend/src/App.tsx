@@ -549,6 +549,10 @@ function App() {
     phase?: ContentType;
     fulfilledSides?: ContentType[];
     fulfilledReleases?: Partial<Record<ContentType, Release>>;
+    // Local, not yet server-fulfilled picks made in the combined flow.
+    // Like searched-book combined downloads, Next/Back only stage these;
+    // nothing is fulfilled until the final combined button is clicked.
+    stagedReleases?: Partial<Record<ContentType, Release>>;
   } | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const [releaseBook, setReleaseBook] = useState<Book | null>(null);
@@ -1955,6 +1959,23 @@ function App() {
     ],
   );
 
+  const fulfilRequestSide = useCallback(
+    async (requestId: number, book: Book, release: Release, side: ContentType) => {
+      const releaseData = buildReleaseDataFromMetadataRelease(book, release, side);
+      await fulfilSidebarRequest(
+        requestId,
+        undefined,
+        undefined,
+        false,
+        side === 'ebook'
+          ? { ebook_release_data: releaseData }
+          : { audiobook_release_data: releaseData },
+      );
+      await refreshActivitySnapshot();
+    },
+    [fulfilSidebarRequest, refreshActivitySnapshot],
+  );
+
   const handleBrowseFulfilDownload = useCallback(
     async (book: Book, release: Release, releaseContentType: ContentType) => {
       if (!fulfillingRequest) {
@@ -1964,17 +1985,7 @@ function App() {
       try {
         if (fulfillingRequest.contentType === 'both') {
           const side = toContentType(releaseContentType);
-          const releaseData = buildReleaseDataFromMetadataRelease(book, release, side);
-          await fulfilSidebarRequest(
-            fulfillingRequest.requestId,
-            undefined,
-            undefined,
-            false,
-            side === 'ebook'
-              ? { ebook_release_data: releaseData }
-              : { audiobook_release_data: releaseData },
-          );
-          await refreshActivitySnapshot();
+          await fulfilRequestSide(fulfillingRequest.requestId, book, release, side);
           const doneSides = [...new Set([...(fulfillingRequest.fulfilledSides ?? []), side])];
           const fulfilledReleases = {
             ...fulfillingRequest.fulfilledReleases,
@@ -2017,7 +2028,84 @@ function App() {
         throw error;
       }
     },
-    [fulfillingRequest, fulfilSidebarRequest, showToast, fetchStatus, refreshActivitySnapshot],
+    [
+      fulfillingRequest,
+      fulfilSidebarRequest,
+      fulfilRequestSide,
+      showToast,
+      fetchStatus,
+      refreshActivitySnapshot,
+    ],
+  );
+
+  // Combined both-format fulfil, mirroring searched-book combined downloads:
+  // phase picks are staged locally (Next/Back never hit the server) and
+  // every not-yet-fulfilled staged side is fulfilled only here, from the
+  // final combined button. Closing the app mid-flow loses only the picks.
+  const combinedFulfilSubmittingRef = useRef(false);
+  const handleCombinedFulfilDownload = useCallback(
+    async (book: Book, audiobookPick: Release | null) => {
+      const fulfil = fulfillingRequest;
+      if (!fulfil || fulfil.contentType !== 'both' || combinedFulfilSubmittingRef.current) {
+        return;
+      }
+      combinedFulfilSubmittingRef.current = true;
+      try {
+        const staged: Partial<Record<ContentType, Release>> = {
+          ...fulfil.stagedReleases,
+        };
+        if (
+          audiobookPick &&
+          fulfil.fulfilledReleases?.audiobook?.source_id !== audiobookPick.source_id
+        ) {
+          staged.audiobook = audiobookPick;
+        }
+        const doneSides = new Set(fulfil.fulfilledSides ?? []);
+        const fulfilledReleases = { ...fulfil.fulfilledReleases };
+        const newlyFulfilled: ContentType[] = [];
+        for (const side of ['ebook', 'audiobook'] as ContentType[]) {
+          const release = staged[side];
+          if (!release || doneSides.has(side)) {
+            continue;
+          }
+          // Sequential: a failed side must stop the combined fulfil.
+          // eslint-disable-next-line no-await-in-loop
+          await fulfilRequestSide(fulfil.requestId, book, release, side);
+          doneSides.add(side);
+          newlyFulfilled.push(side);
+          fulfilledReleases[side] = release;
+        }
+        await fetchStatus();
+        if (!newlyFulfilled.length) {
+          showToast('Select a release to fulfil first', 'info');
+          return;
+        }
+        if (doneSides.has('ebook') && doneSides.has('audiobook')) {
+          showToast(`Request approved: ${book.title || 'Untitled'} (ebook + audiobook)`, 'success');
+          setFulfillingRequest(null);
+          return;
+        }
+        const missingSide: ContentType =
+          (['ebook', 'audiobook'] as ContentType[]).find((s) => !doneSides.has(s)) ?? 'ebook';
+        showToast(
+          `${newlyFulfilled.includes('ebook') ? 'Ebook' : 'Audiobook'} fulfilled - now choose the ${missingSide} release`,
+          'success',
+        );
+        setFulfillingRequest({
+          ...fulfil,
+          phase: missingSide,
+          fulfilledSides: [...doneSides],
+          fulfilledReleases,
+          stagedReleases: staged,
+        });
+      } catch (error) {
+        console.error('Combined fulfil failed:', error);
+        showToast(getErrorMessage(error, 'Failed to fulfil request'), 'error');
+      } finally {
+        combinedFulfilSubmittingRef.current = false;
+      }
+    },
+    [fulfillingRequest, fulfilRequestSide, showToast, fetchStatus],
   );
 
   const getDirectActionButtonState = useCallback(
@@ -2838,51 +2926,66 @@ function App() {
                 fulfillingRequest?.contentType === 'both'
                   ? {
                       // Requests fulfil renders exactly like the searched-book
-                      // combined flow: step header, phase chips, staged picks.
-                      // Each side is fulfilled as it is picked (Next/final
-                      // button), then the phase advances to the other side.
+                      // combined flow: step header, phase chips, staged
+                      // picks. Next/Back only stage locally; both sides are
+                      // fulfilled together from the final combined button.
                       phase: fulfillingRequest.phase ?? 'ebook',
                       stepLabel: `Step ${(fulfillingRequest.phase ?? 'ebook') === 'ebook' ? 1 : 2} of 2 — Select ${fulfillingRequest.phase === 'audiobook' ? 'audiobook' : 'book'}`,
                       ebookMode: 'download' as const,
                       audiobookMode: 'download' as const,
-                      stagedEbookRelease: fulfillingRequest.fulfilledReleases?.ebook ?? null,
+                      stagedEbookRelease:
+                        fulfillingRequest.stagedReleases?.ebook ??
+                        fulfillingRequest.fulfilledReleases?.ebook ??
+                        null,
                       stagedAudiobookRelease:
-                        fulfillingRequest.fulfilledReleases?.audiobook ?? null,
-                      onNext: (picked) => {
-                        const fulfil = fulfillingRequest;
-                        if (!fulfil) {
-                          return;
-                        }
-                        if (
-                          picked &&
-                          fulfil.fulfilledReleases?.ebook?.source_id !== picked.source_id
-                        ) {
-                          void handleBrowseFulfilDownload(activeReleaseBook, picked, 'ebook').catch(
-                            () => undefined,
-                          );
-                        } else {
-                          setFulfillingRequest({ ...fulfil, phase: 'audiobook' });
-                        }
-                      },
-                      onBack: () => setFulfillingRequest((f) => (f ? { ...f, phase: 'ebook' } : f)),
+                        fulfillingRequest.stagedReleases?.audiobook ??
+                        fulfillingRequest.fulfilledReleases?.audiobook ??
+                        null,
+                      onNext: (picked) =>
+                        setFulfillingRequest((f) => {
+                          if (!f) {
+                            return f;
+                          }
+                          const stagedReleases = { ...f.stagedReleases };
+                          if (
+                            picked &&
+                            f.fulfilledReleases?.ebook?.source_id !== picked.source_id
+                          ) {
+                            stagedReleases.ebook = picked;
+                          } else {
+                            delete stagedReleases.ebook;
+                          }
+                          return { ...f, phase: 'audiobook', stagedReleases };
+                        }),
+                      onBack: (picked) =>
+                        setFulfillingRequest((f) => {
+                          if (!f) {
+                            return f;
+                          }
+                          const stagedReleases = { ...f.stagedReleases };
+                          if (
+                            picked &&
+                            f.fulfilledReleases?.audiobook?.source_id !== picked.source_id
+                          ) {
+                            stagedReleases.audiobook = picked;
+                          } else {
+                            delete stagedReleases.audiobook;
+                          }
+                          return { ...f, phase: 'ebook', stagedReleases };
+                        }),
                       onDownload:
                         fulfillingRequest.phase === 'audiobook'
-                          ? (picked) => {
-                              const fulfil = fulfillingRequest;
-                              if (
-                                fulfil &&
-                                picked &&
-                                fulfil.fulfilledReleases?.audiobook?.source_id !== picked.source_id
-                              ) {
-                                void handleBrowseFulfilDownload(
-                                  activeReleaseBook,
-                                  picked,
-                                  'audiobook',
-                                ).catch(() => undefined);
-                              }
-                            }
+                          ? (picked) => handleCombinedFulfilDownload(activeReleaseBook, picked)
                           : undefined,
-                      onClearSelection: () => undefined,
+                      onClearSelection: (ct) =>
+                        setFulfillingRequest((f) => {
+                          if (!f || f.fulfilledSides?.includes(ct)) {
+                            return f;
+                          }
+                          const stagedReleases = { ...f.stagedReleases };
+                          delete stagedReleases[ct];
+                          return { ...f, stagedReleases };
+                        }),
                     }
                   : effectiveCombinedState
                     ? {
