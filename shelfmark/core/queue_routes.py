@@ -348,7 +348,7 @@ def register_queue_routes(
             logger.error_trace(f"Local download error: {e}")
             return jsonify({"error": "Could not read the file"}), 500
 
-    @app.route("/api/covers/<cover_id>", methods=["GET"])
+    @app.route("/api/covers/<path:cover_id>", methods=["GET"])
     @login_required
     def api_cover(cover_id: str) -> Response | tuple[Response, int]:
         """Serve a cached book cover image.

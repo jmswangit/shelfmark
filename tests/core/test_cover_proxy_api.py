@@ -146,6 +146,21 @@ def test_cover_proxy_without_url_is_not_found(cover_client) -> None:
     assert response.get_json() == {"error": "Cover URL not provided"}
 
 
+def test_cover_proxy_accepts_task_id_with_slashes(cover_client) -> None:
+    """Activity/history covers are keyed by the raw task id, which for Prowlarr
+    releases is a URL containing slashes; the route must still match."""
+    client, images, _fetched = cover_client
+    legit_url = "https://covers.example.com/book-1.jpg"
+    images[legit_url] = JPEG_BYTES
+
+    response = client.get(
+        f"/api/covers/14:https://www.myanonamouse.net/t/1190303?url={_encode(legit_url)}"
+    )
+
+    assert response.status_code == 200
+    assert response.data == JPEG_BYTES
+
+
 def test_cover_proxy_rejects_bad_encoding(cover_client) -> None:
     client, _images, fetched = cover_client
 
