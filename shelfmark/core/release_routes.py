@@ -304,7 +304,7 @@ class _ReleasePolicy:
         if on_behalf_of_user_id in (None, ""):
             return db_user_id, username, None
 
-        if not session.get("is_admin", False):
+        if self._resolve_auth_mode() != "none" and not session.get("is_admin", False):
             return db_user_id, username, (jsonify({"error": "Admin required"}), 403)
 
         if user_db is None:

@@ -219,12 +219,13 @@ class TestDownloadPolicyGuards:
 
 
 class TestRequestRoutes:
-    def test_request_endpoints_are_unavailable_in_no_auth_mode(self, main_module, client):
+    def test_request_endpoints_run_as_admin_in_no_auth_mode(self, main_module, client):
+        _create_user(main_module, prefix="noauth-admin", role="admin")
         with patch.object(main_module, "get_auth_mode", return_value="none"):
             resp = client.get("/api/requests")
 
-        assert resp.status_code == 403
-        assert resp.json["code"] == "requests_unavailable"
+        assert resp.status_code == 200
+        assert isinstance(resp.json, list)
 
     def test_request_policy_endpoint_returns_effective_policy(self, main_module, client):
         user = _create_user(main_module, prefix="reader")

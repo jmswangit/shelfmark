@@ -77,20 +77,37 @@ def _error_response(
 def _require_request_endpoints_available(
     resolve_auth_mode: Callable[[], str],
 ) -> tuple[Response, int] | None:
-    auth_mode = resolve_auth_mode()
-    if auth_mode == "none":
-        return _error_response(
-            "Request workflow is unavailable in no-auth mode",
-            403,
-            code="requests_unavailable",
-        )
-    if "user_id" not in session:
+    # No-auth mode runs the full request workflow as the local admin (see
+    # _noauth_admin_user_id), so only session-backed modes gate here.
+    if resolve_auth_mode() != "none" and "user_id" not in session:
         return jsonify({"error": "Unauthorized"}), 401
     return None
 
 
-def _require_db_user_id() -> tuple[int | None, ResponseReturnValue | None]:
-    """Return the logged-in DB user id or a ready-made error response."""
+def _noauth_admin_user_id(user_db: UserDB) -> int | None:
+    """DB id of the first admin, acting as the identity in no-auth mode.
+
+    This is the same identity SHELFMARK_API_KEY requests already use
+    (UserDB.get_first_admin), so a no-login instance still attributes
+    requests to a real admin account instead of refusing the workflow.
+    """
+    admin = user_db.get_first_admin()
+    return normalize_positive_int(admin.get("id")) if admin else None
+
+
+def _require_db_user_id(
+    *,
+    user_db: UserDB | None = None,
+    auth_mode: str | None = None,
+) -> tuple[int | None, ResponseReturnValue | None]:
+    """Return the acting DB user id or a ready-made error response.
+
+    In no-auth mode the acting user is the first admin in users.db.
+    """
+    if auth_mode == "none" and user_db is not None:
+        admin_user_id = _noauth_admin_user_id(user_db)
+        if admin_user_id is not None:
+            return admin_user_id, None
     raw_user_id = session.get("db_user_id")
     if raw_user_id is None:
         return None, _error_response(
@@ -108,7 +125,18 @@ def _require_db_user_id() -> tuple[int | None, ResponseReturnValue | None]:
     return normalized_user_id, None
 
 
-def _require_admin_user_id() -> tuple[int | None, ResponseReturnValue | None]:
+def _require_admin_user_id(
+    *,
+    user_db: UserDB | None = None,
+    auth_mode: str | None = None,
+) -> tuple[int | None, ResponseReturnValue | None]:
+    # In no-auth mode the acting user is the first admin, so admin-only
+    # request actions run as that account.
+    if auth_mode == "none" and user_db is not None:
+        admin_user_id = _noauth_admin_user_id(user_db)
+        if admin_user_id is not None:
+            return admin_user_id, None
+        return None, (jsonify({"error": "Admin user identity unavailable"}), 403)
     if not session.get("is_admin", False):
         return None, (jsonify({"error": "Admin access required"}), 403)
     raw_admin_id = session.get("db_user_id")
@@ -277,12 +305,13 @@ def _resolve_request_user_context(
     actor_user_id: int,
     actor_username: str | None,
     on_behalf_of_user_id: object,
+    auth_mode: str | None = None,
 ) -> tuple[int, str | None, str]:
     if on_behalf_of_user_id in (None, ""):
         actor_label = _format_user_label(actor_username, actor_user_id)
         return actor_user_id, actor_username, actor_label
 
-    if not session.get("is_admin", False):
+    if auth_mode != "none" and not session.get("is_admin", False):
         msg = "Admin required"
         raise RequestServiceError(msg, status_code=403)
 
@@ -305,12 +334,14 @@ def _resolve_request_user_context(
 def _prepare_request_create_arguments(
     user_db: UserDB,
     data: dict[str, Any],
+    *,
+    auth_mode: str | None = None,
 ) -> dict[str, Any]:
     """Check a request payload against the policy and build create_request's arguments.
 
     A book-level request in Download mode becomes a pending one when the actor may ask for it.
     """
-    db_user_id, db_gate = _require_db_user_id()
+    db_user_id, db_gate = _require_db_user_id(user_db=user_db, auth_mode=auth_mode)
     if db_gate is not None or db_user_id is None:
         msg = "User identity is unavailable for request workflow"
         raise RequestServiceError(
@@ -325,6 +356,7 @@ def _prepare_request_create_arguments(
         actor_user_id=db_user_id,
         actor_username=actor_username,
         on_behalf_of_user_id=data.get("on_behalf_of_user_id"),
+        auth_mode=auth_mode,
     )
 
     context = data.get("context") or {}
@@ -415,7 +447,8 @@ def _prepare_request_create_arguments(
         and requested_level == "book"
         and release_data is None
         and (
-            bool(session.get("is_admin", False))
+            auth_mode == "none"
+            or bool(session.get("is_admin", False))
             or coerce_bool(
                 effective.get("REQUESTS_ALLOW_BOOK_REQUEST_WITH_DOWNLOAD"), default=False
             )
@@ -597,10 +630,12 @@ def register_request_routes(
         if auth_gate is not None:
             return auth_gate
 
-        is_admin = bool(session.get("is_admin", False))
+        is_admin = resolve_auth_mode() == "none" or bool(session.get("is_admin", False))
         db_user_id: int | None = None
         if not is_admin:
-            db_user_id, db_gate = _require_db_user_id()
+            db_user_id, db_gate = _require_db_user_id(
+                user_db=user_db, auth_mode=resolve_auth_mode()
+            )
             if db_gate is not None:
                 return db_gate
         else:
@@ -677,7 +712,9 @@ def register_request_routes(
             return jsonify({"error": "No data provided"}), 400
 
         try:
-            prepared = _prepare_request_create_arguments(user_db, data)
+            prepared = _prepare_request_create_arguments(
+                user_db, data, auth_mode=resolve_auth_mode()
+            )
             if prepared["resolved_mode"] == PolicyMode.DOWNLOAD:
                 queued = _queue_prepared_download_submission(
                     user_db,
@@ -750,7 +787,9 @@ def register_request_routes(
 
         try:
             prepared_requests = [
-                _prepare_request_create_arguments(user_db, raw_request)
+                _prepare_request_create_arguments(
+                    user_db, raw_request, auth_mode=resolve_auth_mode()
+                )
                 for raw_request in raw_requests
             ]
         except RequestServiceError as exc:
@@ -855,7 +894,9 @@ def register_request_routes(
         if auth_gate is not None:
             return auth_gate
 
-        db_user_id, db_gate = _require_db_user_id()
+        db_user_id, db_gate = _require_db_user_id(
+                user_db=user_db, auth_mode=resolve_auth_mode()
+            )
         if db_gate is not None:
             return db_gate
         if db_user_id is None:
@@ -878,7 +919,7 @@ def register_request_routes(
             )
         except ValueError as exc:
             return error_response(str(exc), 400)
-        if not session.get("is_admin", False):
+        if resolve_auth_mode() != "none" and not session.get("is_admin", False):
             # A fulfilled request carries the release an admin picked (#1418).
             rows = [redact_request_row(row) for row in rows]
         return jsonify(rows)
@@ -889,7 +930,9 @@ def register_request_routes(
         if auth_gate is not None:
             return auth_gate
 
-        db_user_id, db_gate = _require_db_user_id()
+        db_user_id, db_gate = _require_db_user_id(
+                user_db=user_db, auth_mode=resolve_auth_mode()
+            )
         if db_gate is not None:
             return db_gate
         if db_user_id is None:
@@ -935,7 +978,7 @@ def register_request_routes(
             room="admins",
         )
 
-        if not session.get("is_admin", False):
+        if resolve_auth_mode() != "none" and not session.get("is_admin", False):
             updated = redact_request_row(updated)
         return jsonify(updated)
 
@@ -945,7 +988,7 @@ def register_request_routes(
         auth_gate = _require_request_endpoints_available(resolve_auth_mode)
         if auth_gate is not None:
             return auth_gate
-        if not session.get("is_admin", False):
+        if resolve_auth_mode() != "none" and not session.get("is_admin", False):
             return jsonify({"error": "Admin access required"}), 403
 
         status = request.args.get("status")
@@ -967,7 +1010,7 @@ def register_request_routes(
         auth_gate = _require_request_endpoints_available(resolve_auth_mode)
         if auth_gate is not None:
             return auth_gate
-        if not session.get("is_admin", False):
+        if resolve_auth_mode() != "none" and not session.get("is_admin", False):
             return jsonify({"error": "Admin access required"}), 403
 
         by_status = {status: len(user_db.list_requests(status=status)) for status in RequestStatus}
@@ -985,7 +1028,9 @@ def register_request_routes(
         if auth_gate is not None:
             return auth_gate
 
-        admin_user_id, admin_gate = _require_admin_user_id()
+        admin_user_id, admin_gate = _require_admin_user_id(
+            user_db=user_db, auth_mode=resolve_auth_mode()
+        )
         if admin_gate is not None:
             return admin_gate
         if admin_user_id is None:
@@ -1053,7 +1098,9 @@ def register_request_routes(
         if auth_gate is not None:
             return auth_gate
 
-        admin_user_id, admin_gate = _require_admin_user_id()
+        admin_user_id, admin_gate = _require_admin_user_id(
+            user_db=user_db, auth_mode=resolve_auth_mode()
+        )
         if admin_gate is not None:
             return admin_gate
         if admin_user_id is None:
@@ -1116,7 +1163,7 @@ def register_request_routes(
         auth_gate = _require_request_endpoints_available(resolve_auth_mode)
         if auth_gate is not None:
             return auth_gate
-        if not session.get("is_admin", False):
+        if resolve_auth_mode() != "none" and not session.get("is_admin", False):
             return jsonify({"error": "Admin access required"}), 403
         return jsonify({"request_ids": user_db.list_hidden_rejected_request_ids()})
 
@@ -1126,7 +1173,9 @@ def register_request_routes(
         auth_gate = _require_request_endpoints_available(resolve_auth_mode)
         if auth_gate is not None:
             return auth_gate
-        _admin_user_id, admin_gate = _require_admin_user_id()
+        _admin_user_id, admin_gate = _require_admin_user_id(
+            user_db=user_db, auth_mode=resolve_auth_mode()
+        )
         if admin_gate is not None:
             return admin_gate
 
@@ -1146,7 +1195,9 @@ def register_request_routes(
         if auth_gate is not None:
             return auth_gate
 
-        admin_user_id, admin_gate = _require_admin_user_id()
+        admin_user_id, admin_gate = _require_admin_user_id(
+            user_db=user_db, auth_mode=resolve_auth_mode()
+        )
         if admin_gate is not None:
             return admin_gate
         if admin_user_id is None:
