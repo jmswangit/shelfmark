@@ -921,7 +921,7 @@ class TestActivityRoutes:
         assert history_response.json[0]["snapshot"]["download"]["status_message"] == "Interrupted"
         assert history_response.json[0]["snapshot"]["download"]["retry_available"] is True
 
-    def test_dismiss_many_returns_404_without_partial_dismiss_when_any_item_is_missing(
+    def test_dismiss_many_skips_missing_items_and_dismisses_the_rest(
         self, main_module, client
     ):
         user = _create_user(main_module, prefix="reader")
@@ -949,21 +949,17 @@ class TestActivityRoutes:
                     },
                 )
 
-        assert response.status_code == 404
-        assert response.json["error"] == "One or more activity items were not found"
-        assert response.json["missing_item_keys"] == ["download:missing-bulk-task"]
-        assert f"download:{existing_task_id}" not in _hidden_item_keys(
+        # A stale list can name items that no longer exist; those are skipped like
+        # non-terminal items instead of failing the whole batch.
+        assert response.status_code == 200
+        assert response.json["status"] == "dismissed"
+        assert response.json["count"] == 1
+        assert response.json["skipped_item_keys"] == ["download:missing-bulk-task"]
+        assert f"download:{existing_task_id}" in _hidden_item_keys(
             main_module,
             viewer_scope=f"user:{user['id']}",
         )
-        mock_warning.assert_called_once()
-        log_message = mock_warning.call_args.args[0]
-        assert "Activity dismiss_many rejected" in log_message
-        assert "status=404" in log_message
-        assert "reason=One or more activity items were not found" in log_message
-        assert "path=/api/activity/dismiss-many" in log_message
-        assert "item_count=2" in log_message
-        assert "missing_item_keys=download:missing-bulk-task" in log_message
+        mock_warning.assert_not_called()
 
     def test_no_auth_dismiss_many_and_history_use_shared_identity(self, main_module):
         task_id = f"no-auth-{uuid.uuid4().hex[:10]}"
@@ -1173,17 +1169,17 @@ class TestActivityRoutes:
                     },
                 )
 
-        # Another user's row is answered exactly like a missing one, so the id cannot
-        # be probed. The log still carries the owner context for the operator.
-        assert response.status_code == 404
+        # Another user's row is answered exactly like a missing one (skipped), so the
+        # id cannot be probed. The log still carries the owner context for the operator.
+        assert response.status_code == 200
         assert response.json == {
-            "error": "One or more activity items were not found",
-            "missing_item_keys": ["download:forbidden-download-task"],
+            "status": "dismissed",
+            "count": 0,
+            "skipped_item_keys": ["download:forbidden-download-task"],
         }
         log_messages = [call.args[0] for call in mock_warning.call_args_list]
         assert any(
             "Activity dismiss_many rejected" in message
-            and "status=404" in message
             and "auth_mode=builtin" in message
             and f"viewer_scope=user:{intruder['id']}" in message
             and f"owner_user_id={owner['id']}" in message
@@ -1258,8 +1254,10 @@ class TestActivityRoutes:
 
         assert foreign.status_code == missing.status_code == 404
         assert foreign.json == missing.json == {"error": "Request not found"}
-        assert many.status_code == 404
-        assert many.json["missing_item_keys"] == [
+        # dismiss-many skips both (foreign is answered like missing) instead of failing.
+        assert many.status_code == 200
+        assert many.json["count"] == 0
+        assert many.json["skipped_item_keys"] == [
             f"request:{request_row['id']}",
             "request:987654321",
         ]

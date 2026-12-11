@@ -903,7 +903,6 @@ def register_activity_routes(
             )
 
         dismissal_items: list[dict[str, str]] = []
-        missing_item_keys: list[str] = []
         skipped_item_keys: list[str] = []
         live_queue_index: dict[str, tuple[str, dict[str, Any]]] | None = None
         request_linked_task_ids: list[str] | None = None
@@ -946,13 +945,16 @@ def register_activity_routes(
                     task_id = match_public_download_id(task_id, request_linked_task_ids) or task_id
                 existing = download_history_service.get_by_task_id(task_id)
                 if existing is None:
-                    missing_item_keys.append(f"download:{viewer_task_id}")
+                    # The list this came from can be older than the history row (purged or
+                    # never recorded): skip it like a non-terminal item below instead of
+                    # failing the whole batch.
+                    skipped_item_keys.append(f"download:{viewer_task_id}")
                     continue
                 if not _actor_owns_item(actor, existing):
-                    # Reported with the missing ids below; only the log tells them apart.
+                    # Reported with the skipped ids below; only the log tells them apart.
                     _log_activity_rejection(
                         "dismiss_many",
-                        status_code=404,
+                        status_code=200,
                         reason="Download not found",
                         auth_mode=resolve_auth_mode(),
                         viewer_scope=actor.viewer_scope,
@@ -961,7 +963,7 @@ def register_activity_routes(
                         item_count=len(items),
                         **_download_row_log_context(existing),
                     )
-                    missing_item_keys.append(f"download:{viewer_task_id}")
+                    skipped_item_keys.append(f"download:{viewer_task_id}")
                     continue
                 if live_queue_index is None:
                     live_queue_index = _build_queue_index(queue_status(user_id=actor.owner_scope))
@@ -992,12 +994,15 @@ def register_activity_routes(
                     )
                 request_row = user_db.get_request(request_id)
                 if request_row is None:
-                    missing_item_keys.append(f"request:{request_id}")
+                    # A download can outlive its request row (deleted request, history kept):
+                    # the client still sends the linked request target, so skip it like a
+                    # non-terminal request below instead of failing the whole batch.
+                    skipped_item_keys.append(f"request:{request_id}")
                     continue
                 if not _actor_owns_item(actor, request_row):
                     _log_activity_rejection(
                         "dismiss_many",
-                        status_code=404,
+                        status_code=200,
                         reason="Request not found",
                         auth_mode=resolve_auth_mode(),
                         viewer_scope=actor.viewer_scope,
@@ -1006,7 +1011,7 @@ def register_activity_routes(
                         item_count=len(items),
                         **_request_row_log_context(request_row),
                     )
-                    missing_item_keys.append(f"request:{request_id}")
+                    skipped_item_keys.append(f"request:{request_id}")
                     continue
                 if _check_terminal_request(request_row) is not None:
                     # Same for a request that was reopened or retried since the list was drawn.
@@ -1026,17 +1031,6 @@ def register_activity_routes(
                 item_type=item_type,
                 item_key=item_key,
                 item_count=len(items),
-            )
-
-        if missing_item_keys:
-            return _activity_error_response(
-                "dismiss_many",
-                status_code=404,
-                error="One or more activity items were not found",
-                auth_mode=resolve_auth_mode(),
-                viewer_scope=actor.viewer_scope,
-                item_count=len(items),
-                missing_item_keys=missing_item_keys,
             )
 
         dismissed_count = activity_view_state_service.dismiss_many(
