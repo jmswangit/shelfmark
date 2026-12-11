@@ -1308,6 +1308,39 @@ class TestRequestRoutes:
         assert updated["user_id"] == user["id"]
         assert updated["status"] == "rejected"
 
+    def test_admin_deletes_request_permanently(self, main_module, client):
+        user = _create_user(main_module, prefix="reader")
+        admin = _create_user(main_module, prefix="admin", role="admin")
+        request_row = main_module.user_db.create_request(
+            user_id=user["id"],
+            content_type="ebook",
+            request_level="book",
+            policy_mode="request_book",
+            book_data={"title": "To Delete", "author": "A", "provider": "p", "provider_id": "1"},
+            status="rejected",
+        )
+        request_id = request_row["id"]
+
+        with patch.object(main_module, "get_auth_mode", return_value="builtin"):
+            # Non-admins cannot delete.
+            _set_session(
+                client, user_id=user["username"], db_user_id=user["id"], is_admin=False
+            )
+            forbidden_resp = client.delete(f"/api/admin/requests/{request_id}")
+
+            _set_session(
+                client, user_id=admin["username"], db_user_id=admin["id"], is_admin=True
+            )
+            delete_resp = client.delete(f"/api/admin/requests/{request_id}")
+            delete_again_resp = client.delete(f"/api/admin/requests/{request_id}")
+
+        assert forbidden_resp.status_code == 403
+        assert delete_resp.status_code == 200
+        assert delete_resp.json["status"] == "deleted"
+        assert delete_resp.json["id"] == request_id
+        assert delete_again_resp.status_code == 404
+        assert main_module.user_db.get_request(request_id) is None
+
     def test_admin_reopen_undoes_a_rejection(self, main_module, client):
         user = _create_user(main_module, prefix="reader")
         admin = _create_user(main_module, prefix="admin", role="admin")

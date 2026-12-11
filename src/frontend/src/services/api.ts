@@ -739,6 +739,15 @@ export const reopenAdminRequest = async (
   });
 };
 
+export const deleteAdminRequest = async (
+  id: number,
+): Promise<{ id: number; status: string; title: string }> => {
+  return fetchJSON<{ id: number; status: string; title: string }>(
+    `${API.adminRequests}/${encodeURIComponent(String(id))}`,
+    { method: 'DELETE' },
+  );
+};
+
 // Authentication functions
 export const login = async (credentials: LoginCredentials): Promise<AuthResponse> => {
   return fetchJSON<AuthResponse>(API.login, {

@@ -1185,6 +1185,23 @@ class UserDB:
             finally:
                 conn.close()
 
+    def delete_request(self, request_id: int) -> bool:
+        """Permanently delete a request row. False if it does not exist.
+
+        Download history rows keep their (now dangling) request_id; nothing joins
+        history back to requests by FK, and the activity dismiss flow tolerates
+        linked requests that no longer exist.
+        """
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("DELETE FROM rejected_request_hidden WHERE request_id = ?", (request_id,))
+                cursor = conn.execute("DELETE FROM download_requests WHERE id = ?", (request_id,))
+                conn.commit()
+                return cursor.rowcount > 0
+            finally:
+                conn.close()
+
     def reopen_rejected_request(
         self,
         request_id: int,

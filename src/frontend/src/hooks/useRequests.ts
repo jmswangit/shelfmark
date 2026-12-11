@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 
 import {
   cancelRequest as cancelUserRequest,
+  deleteAdminRequest,
   fulfilAdminRequest,
   rejectAdminRequest,
   reopenAdminRequest,
@@ -25,6 +26,7 @@ interface UseRequestsReturn {
   ) => Promise<void>;
   rejectRequest: (id: number, adminNote?: string) => Promise<void>;
   reopenRequest: (id: number) => Promise<void>;
+  deleteRequest: (id: number) => Promise<void>;
 }
 
 const toErrorMessage = (error: unknown, fallback: string): string => {
@@ -109,10 +111,27 @@ export const useRequests = ({ isAdmin }: UseRequestsOptions): UseRequestsReturn 
     [isAdmin],
   );
 
+  const deleteRequest = useCallback(
+    async (id: number) => {
+      if (!isAdmin) {
+        throw new Error('Admin access required');
+      }
+
+      try {
+        await deleteAdminRequest(id);
+      } catch (err) {
+        const message = toErrorMessage(err, 'Failed to delete request');
+        throw new Error(message, { cause: err });
+      }
+    },
+    [isAdmin],
+  );
+
   return {
     cancelRequest,
     fulfilRequest,
     rejectRequest,
     reopenRequest,
+    deleteRequest,
   };
 };

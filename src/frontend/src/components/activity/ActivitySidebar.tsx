@@ -51,6 +51,7 @@ interface ActivitySidebarProps {
     },
   ) => Promise<void> | void;
   onRequestReject?: (requestId: number, adminNote?: string) => Promise<void> | void;
+  onRequestDelete?: (requestId: number) => Promise<void> | void;
   onRequestReopen?: (requestId: number) => Promise<void> | void;
   onRequestDismiss?: (requestId: number) => void;
   onPinnedOpenChange?: (pinnedOpen: boolean) => void;
@@ -165,6 +166,7 @@ export const ActivitySidebar = ({
   onRequestCancel,
   onRequestApprove,
   onRequestReject,
+  onRequestDelete,
   onRequestReopen,
   onRequestDismiss,
   onPinnedOpenChange,
@@ -176,6 +178,7 @@ export const ActivitySidebar = ({
   const [activeTab, setActiveTab] = useState<ActivityTabKey>('all');
   const [selectedUser, setSelectedUser] = useState(ALL_USERS_FILTER);
   const [rejectingRequest, setRejectingRequest] = useState<{ requestId: number } | null>(null);
+  const [deletingRequest, setDeletingRequest] = useState<{ requestId: number } | null>(null);
   const [reviewingRequestId, setReviewingRequestId] = useState<number | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
@@ -218,6 +221,14 @@ export const ActivitySidebar = ({
         void loadRejected();
       }),
     [loadRejected, onRequestReopen],
+  );
+
+  const handleRejectedDelete = useCallback(
+    (requestId: number) =>
+      Promise.resolve(onRequestDelete?.(requestId)).finally(() => {
+        void loadRejected();
+      }),
+    [loadRejected, onRequestDelete],
   );
 
   const downloadItems = useMemo(() => {
@@ -434,6 +445,24 @@ export const ActivitySidebar = ({
   }
   if (effectiveRejectingRequest === null && rejectingRequest !== null) {
     setRejectingRequest(null);
+  }
+
+  const visibleRequestIds = useMemo(() => {
+    const ids = new Set<number>();
+    visibleItems.forEach((item) => {
+      if (item.kind === 'request' && typeof item.requestId === 'number') {
+        ids.add(item.requestId);
+      }
+    });
+    return ids;
+  }, [visibleItems]);
+
+  const effectiveDeletingRequest =
+    deletingRequest !== null && visibleRequestIds.has(deletingRequest.requestId)
+      ? deletingRequest
+      : null;
+  if (effectiveDeletingRequest === null && deletingRequest !== null) {
+    setDeletingRequest(null);
   }
 
   const hasUserFilter = isAdmin && availableUsers.length > 1;
@@ -829,6 +858,24 @@ export const ActivitySidebar = ({
                     isAdmin={isAdmin}
                     onRequestReopen={onRequestReopen ? handleRejectedReopen : undefined}
                     onRequestSetHidden={setRejectedHidden}
+                    onRequestDelete={
+                      onRequestDelete
+                        ? (nextRequestId) => setDeletingRequest({ requestId: nextRequestId })
+                        : undefined
+                    }
+                    isRequestDeleteOpen={
+                      effectiveDeletingRequest !== null &&
+                      item.requestId === effectiveDeletingRequest.requestId
+                    }
+                    onRequestDeleteClose={() => setDeletingRequest(null)}
+                    onRequestDeleteConfirm={
+                      onRequestDelete
+                        ? async (deletedRequestId) => {
+                            await handleRejectedDelete(deletedRequestId);
+                            setDeletingRequest(null);
+                          }
+                        : undefined
+                    }
                   />
                 ))}
               </div>
@@ -906,6 +953,10 @@ export const ActivitySidebar = ({
                       showRequestActions &&
                       effectiveRejectingRequest !== null &&
                       requestId === effectiveRejectingRequest.requestId;
+                    const shouldShowDeleteDialog =
+                      showRequestActions &&
+                      effectiveDeletingRequest !== null &&
+                      requestId === effectiveDeletingRequest.requestId;
                     const requestRecord = item.requestRecord;
                     const canShowRequestReview =
                       showRequestActions &&
@@ -940,14 +991,28 @@ export const ActivitySidebar = ({
                             showRequestActions && onRequestReject
                               ? (nextRequestId) => {
                                   setReviewingRequestId(null);
+                                  setDeletingRequest(null);
                                   setRejectingRequest({ requestId: nextRequestId });
+                                }
+                              : undefined
+                          }
+                          onRequestDelete={
+                            showRequestActions && onRequestDelete
+                              ? (nextRequestId) => {
+                                  setReviewingRequestId(null);
+                                  setRejectingRequest(null);
+                                  setDeletingRequest({ requestId: nextRequestId });
                                 }
                               : undefined
                           }
                           onRequestReopen={onRequestReopen}
                           showRequestDetailsToggle={canShowRequestReview}
                           isRequestDetailsOpen={shouldShowRequestReview}
-                          isSelected={shouldShowRequestReview || shouldShowRejectDialog}
+                          isSelected={
+                            shouldShowRequestReview ||
+                            shouldShowRejectDialog ||
+                            shouldShowDeleteDialog
+                          }
                           onRequestReviewApprove={
                             onRequestApprove
                               ? async (approvedRequestId, record, options) => {
@@ -966,6 +1031,16 @@ export const ActivitySidebar = ({
                                 }
                               : undefined
                           }
+                          isRequestDeleteOpen={shouldShowDeleteDialog}
+                          onRequestDeleteClose={() => setDeletingRequest(null)}
+                          onRequestDeleteConfirm={
+                            onRequestDelete
+                              ? async (deletedRequestId) => {
+                                  await onRequestDelete(deletedRequestId);
+                                  setDeletingRequest(null);
+                                }
+                              : undefined
+                          }
                           onRequestDetailsToggle={
                             canShowRequestReview && typeof requestId === 'number'
                               ? () => {
@@ -974,6 +1049,7 @@ export const ActivitySidebar = ({
                                     return;
                                   }
                                   setRejectingRequest(null);
+                                  setDeletingRequest(null);
                                   setReviewingRequestId((current) =>
                                     current === requestId ? null : requestId,
                                   );
@@ -984,6 +1060,7 @@ export const ActivitySidebar = ({
                             canShowRequestReview && typeof requestId === 'number'
                               ? () => {
                                   setRejectingRequest(null);
+                                  setDeletingRequest(null);
                                   setReviewingRequestId(requestId);
                                 }
                               : undefined

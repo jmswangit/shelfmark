@@ -364,6 +364,7 @@ function App() {
     fulfilRequest: fulfilSidebarRequest,
     rejectRequest: rejectSidebarRequest,
     reopenRequest: reopenSidebarRequest,
+    deleteRequest: deleteSidebarRequest,
   } = useRequests({
     isAdmin: requestRoleIsAdmin,
   });
@@ -1854,6 +1855,30 @@ function App() {
     [refreshActivitySnapshot, requestRoleIsAdmin, rejectSidebarRequest, showToast],
   );
 
+  const handleRequestDelete = useCallback(
+    async (requestId: number) => {
+      if (!requestRoleIsAdmin) {
+        return;
+      }
+
+      try {
+        await deleteSidebarRequest(requestId);
+        await refreshActivitySnapshot();
+        refreshHistoryIfLoaded();
+        showToast('Request deleted', 'success');
+      } catch (error) {
+        showToast(getErrorMessage(error, 'Failed to delete request'), 'error');
+      }
+    },
+    [
+      deleteSidebarRequest,
+      refreshActivitySnapshot,
+      refreshHistoryIfLoaded,
+      requestRoleIsAdmin,
+      showToast,
+    ],
+  );
+
   const handleRequestReopen = useCallback(
     async (requestId: number) => {
       if (!requestRoleIsAdmin) {
@@ -3070,6 +3095,7 @@ function App() {
         onRequestCancel={handleRequestCancel}
         onRequestApprove={requestRoleIsAdmin ? handleRequestApprove : undefined}
         onRequestReject={requestRoleIsAdmin ? handleRequestReject : undefined}
+        onRequestDelete={requestRoleIsAdmin ? handleRequestDelete : undefined}
         onRequestReopen={requestRoleIsAdmin ? handleRequestReopen : undefined}
         onRequestDismiss={showRequestsTab ? handleRequestDismiss : undefined}
         onPinnedOpenChange={setSidebarPinnedOpen}

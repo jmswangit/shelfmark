@@ -205,9 +205,10 @@ describe('activityCardModel', () => {
       true,
     );
 
-    expect(model.actions.length).toBe(2);
+    expect(model.actions.length).toBe(3);
     expect(model.actions[0]?.kind).toBe('request-approve');
     expect(model.actions[1]?.kind).toBe('request-reject');
+    expect(model.actions[2]?.kind).toBe('request-delete');
   });
 
   it('attaches linked request id when dismissing merged download cards', () => {
@@ -266,6 +267,7 @@ describe('activityCardModel', () => {
     expect(adminModel.actions.map((action) => action.kind)).toEqual([
       'request-reopen',
       'request-dismiss',
+      'request-delete',
     ]);
 
     const requesterModel = buildActivityCardModel(rejected, false);
@@ -283,7 +285,27 @@ describe('activityCardModel', () => {
       true,
     );
 
-    expect(model.actions.map((action) => action.kind)).toEqual(['request-dismiss']);
+    expect(model.actions.map((action) => action.kind)).toEqual([
+      'request-dismiss',
+      'request-delete',
+    ]);
+  });
+
+  it('offers delete on fulfilled requests to admins only', () => {
+    const fulfilled = makeItem({
+      kind: 'request',
+      visualStatus: 'fulfilled',
+      requestId: 46,
+      downloadBookId: undefined,
+    });
+
+    expect(buildActivityCardModel(fulfilled, true).actions.map((action) => action.kind)).toEqual([
+      'request-dismiss',
+      'request-delete',
+    ]);
+    expect(buildActivityCardModel(fulfilled, false).actions.map((action) => action.kind)).toEqual([
+      'request-dismiss',
+    ]);
   });
 
   it('tells an admin who declined a request and when', () => {
@@ -421,16 +443,18 @@ describe('activityCardModel', () => {
   });
 
   it('offers hide or unhide on rejected cards only in the Rejected view', () => {
-    expect(rejectedActionKinds()).toEqual(['request-reopen', 'request-dismiss']);
+    expect(rejectedActionKinds()).toEqual(['request-reopen', 'request-dismiss', 'request-delete']);
     expect(rejectedActionKinds(false)).toEqual([
       'request-reopen',
       'request-hide',
       'request-dismiss',
+      'request-delete',
     ]);
     expect(rejectedActionKinds(true)).toEqual([
       'request-reopen',
       'request-unhide',
       'request-dismiss',
+      'request-delete',
     ]);
   });
 });

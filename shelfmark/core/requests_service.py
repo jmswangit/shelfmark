@@ -671,6 +671,27 @@ def reopen_request(
     return reopened
 
 
+def delete_request(
+    user_db: UserDB,
+    *,
+    request_id: int,
+    admin_user_id: int,
+) -> dict[str, Any]:
+    """Permanently delete a request record as admin, whatever its status.
+
+    Returns the row as it was just before deletion, for logging and events.
+    Downloaded files and download history are not touched.
+    """
+    request_row = ensure_request_access(
+        user_db,
+        request_id=request_id,
+        actor_user_id=admin_user_id,
+        is_admin=True,
+    )
+    user_db.delete_request(request_id)
+    return request_row
+
+
 def _fulfil_both_request(
     user_db: UserDB,
     *,

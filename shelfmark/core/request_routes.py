@@ -41,6 +41,7 @@ from shelfmark.core.requests_service import (
     cancel_request,
     create_request,
     create_requests,
+    delete_request,
     fulfil_request,
     reject_request,
     reopen_request,
@@ -1262,3 +1263,60 @@ def register_request_routes(
         )
 
         return jsonify(updated)
+
+    @app.route("/api/admin/requests/<int:request_id>", methods=["DELETE"])
+    def api_admin_delete_request(request_id: int) -> ResponseReturnValue:
+        """Permanently delete a request record (any status), as admin."""
+        auth_gate = _require_request_endpoints_available(resolve_auth_mode)
+        if auth_gate is not None:
+            return auth_gate
+
+        admin_user_id, admin_gate = _require_admin_user_id(
+            user_db=user_db, auth_mode=resolve_auth_mode()
+        )
+        if admin_gate is not None:
+            return admin_gate
+        if admin_user_id is None:
+            return jsonify({"error": "Admin user identity unavailable"}), 403
+
+        try:
+            deleted = delete_request(
+                user_db,
+                request_id=request_id,
+                admin_user_id=admin_user_id,
+            )
+        except RequestServiceError as exc:
+            return _error_response(str(exc), exc.status_code, code=exc.code)
+
+        event_payload = {
+            "request_id": deleted["id"],
+            "status": "deleted",
+            "title": _resolve_request_title(deleted),
+        }
+        admin_label = _format_user_label(
+            normalize_optional_text(session.get("user_id")), admin_user_id
+        )
+        requester_label = _format_requester_label(user_db, deleted)
+        logger.info(
+            "Request deleted #%s for '%s' by %s (requested by %s)",
+            deleted["id"],
+            event_payload["title"],
+            admin_label,
+            requester_label,
+        )
+        emit_ws_event(
+            ws_manager,
+            event_name="request_update",
+            payload=event_payload,
+            room=f"user_{deleted['user_id']}",
+        )
+        emit_ws_event(
+            ws_manager,
+            event_name="request_update",
+            payload=event_payload,
+            room="admins",
+        )
+
+        return jsonify(
+            {"id": deleted["id"], "status": "deleted", "title": event_payload["title"]}
+        )

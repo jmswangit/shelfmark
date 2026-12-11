@@ -31,6 +31,8 @@ interface ActivityCardProps {
   onRequestReviewApprove?: RequestApproveHandler;
   onRequestReject?: (requestId: number, adminNote?: string) => Promise<void> | void;
   onRequestRejectConfirm?: (requestId: number, adminNote?: string) => Promise<void> | void;
+  onRequestDelete?: (requestId: number) => Promise<void> | void;
+  onRequestDeleteConfirm?: (requestId: number) => Promise<void> | void;
   onRequestReopen?: (requestId: number) => Promise<void> | void;
   onRequestSetHidden?: (requestId: number, hidden: boolean) => Promise<void> | void;
   onRequestDismiss?: (requestId: number) => void;
@@ -40,6 +42,8 @@ interface ActivityCardProps {
   onRequestDetailsOpen?: () => void;
   isRequestRejectOpen?: boolean;
   onRequestRejectClose?: () => void;
+  isRequestDeleteOpen?: boolean;
+  onRequestDeleteClose?: () => void;
   isSelected?: boolean;
 }
 
@@ -80,7 +84,7 @@ const FORMAT_PILL_CLASSES: Record<'audiobook' | 'ebook', string> = {
 // already on disk). Sky blue, a hue neither the status badges nor the format pills use.
 const REATTACHED_PILL_CLASSES = 'bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-200';
 
-type ActionIconName = 'cross' | 'check' | 'stop' | 'retry' | 'eye' | 'eye-off';
+type ActionIconName = 'cross' | 'check' | 'stop' | 'retry' | 'eye' | 'eye-off' | 'trash';
 
 /** A React key for an action button: its kind plus the download or request it acts on. */
 const actionKey = (action: ActivityCardAction): string => {
@@ -98,6 +102,7 @@ const actionKey = (action: ActivityCardAction): string => {
     case 'request-unhide':
     case 'request-cancel':
     case 'request-dismiss':
+    case 'request-delete':
       return `${action.kind}-${action.requestId}`;
     default:
       return 'action';
@@ -175,6 +180,12 @@ const actionUiConfig = (
         className: 'text-gray-500 hover:text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30',
         icon: 'cross',
       };
+    case 'request-delete':
+      return {
+        title: 'Delete request',
+        className: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
+        icon: 'trash',
+      };
     default:
       return {
         title: 'Action',
@@ -241,6 +252,24 @@ const ActionIcon = ({ icon }: { icon: ActionIconName }) => {
           strokeLinecap="round"
           strokeLinejoin="round"
           d="M18.363 5.634A8.997 9.002 29.494 0 0 7.5 4.206 8.997 9.002 29.494 0 0 3.306 14.33 8.997 9.002 29.494 0 0 11.996 21a8.997 9.002 29.494 0 0 8.694-6.673m-2.327-8.693L20.87 8.14m.017-4.994v5.015m0 0h-5.013"
+        />
+      </svg>
+    );
+  }
+  if (icon === 'trash') {
+    return (
+      <svg
+        className="h-4 w-4"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        aria-hidden="true"
+      >
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"
         />
       </svg>
     );
@@ -529,6 +558,66 @@ const RejectInlinePanel = ({
   );
 };
 
+interface DeleteInlinePanelProps {
+  requestId: number;
+  itemTitle: string;
+  onRequestDeleteClose?: () => void;
+  onRequestDeleteConfirm: (requestId: number) => Promise<void> | void;
+}
+
+const DeleteInlinePanel = ({
+  requestId,
+  itemTitle,
+  onRequestDeleteClose,
+  onRequestDeleteConfirm,
+}: DeleteInlinePanelProps) => {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleInlineDeleteConfirm = async () => {
+    if (isSubmitting) {
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await onRequestDeleteConfirm(requestId);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="animate-fade-in -mx-4 mt-2 space-y-3 px-4 pb-2">
+      <p className="text-xs font-medium">
+        Delete request for <span className="opacity-80">{itemTitle || 'Untitled request'}</span>?
+      </p>
+      <p className="text-xs opacity-70">
+        This permanently deletes the request record. Downloaded files are not affected.
+      </p>
+      <div className="flex items-center justify-end">
+        <div className="inline-flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onRequestDeleteClose}
+            disabled={isSubmitting}
+            className="rounded-md px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleInlineDeleteConfirm()}
+            disabled={isSubmitting}
+            className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-60"
+          >
+            {isSubmitting ? 'Deleting...' : 'Delete'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const MAX_ADMIN_NOTE_LENGTH = 1000;
 
 export const ActivityCard = ({
@@ -542,6 +631,8 @@ export const ActivityCard = ({
   onRequestReviewApprove,
   onRequestReject,
   onRequestRejectConfirm,
+  onRequestDelete,
+  onRequestDeleteConfirm,
   onRequestReopen,
   onRequestSetHidden,
   onRequestDismiss,
@@ -551,6 +642,8 @@ export const ActivityCard = ({
   onRequestDetailsOpen,
   isRequestRejectOpen = false,
   onRequestRejectClose,
+  isRequestDeleteOpen = false,
+  onRequestDeleteClose,
   isSelected = false,
 }: ActivityCardProps) => {
   const model = useMemo(() => buildActivityCardModel(item, isAdmin), [item, isAdmin]);
@@ -626,11 +719,11 @@ export const ActivityCard = ({
     // depends on its text and on the width it is laid out in, and opening either panel
     // reflows the card. Drop them and the tooltip-on-truncation goes stale.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
-  }, [item.title, item.author, isRequestDetailsOpen, isRequestRejectOpen]);
+  }, [item.title, item.author, isRequestDetailsOpen, isRequestRejectOpen, isRequestDeleteOpen]);
 
   const reviewRecord = item.requestRecord;
   const reviewApproveHandler = onRequestReviewApprove || onRequestApprove;
-  const isDetailsExpanded = isRequestDetailsOpen || isRequestRejectOpen;
+  const isDetailsExpanded = isRequestDetailsOpen || isRequestRejectOpen || isRequestDeleteOpen;
 
   /** Call the handler the parent passed for this action; approve may open the details instead. */
   const runAction = (action: ActivityCardAction) => {
@@ -676,6 +769,9 @@ export const ActivityCard = ({
       case 'request-dismiss':
         onRequestDismiss?.(action.requestId);
         break;
+      case 'request-delete':
+        void onRequestDelete?.(action.requestId);
+        break;
       default:
         break;
     }
@@ -704,6 +800,8 @@ export const ActivityCard = ({
         return Boolean(onRequestCancel);
       case 'request-dismiss':
         return Boolean(onRequestDismiss);
+      case 'request-delete':
+        return Boolean(onRequestDelete);
       default:
         return false;
     }
@@ -742,6 +840,7 @@ export const ActivityCard = ({
   const canBrowseAlternatives = Boolean(provider && providerId);
 
   const rejectConfirmHandler = onRequestRejectConfirm || onRequestReject;
+  const deleteConfirmHandler = onRequestDeleteConfirm || onRequestDelete;
   const requestedAt = reviewRecord ? formatDateTime(reviewRecord.created_at) : '';
   const requestType =
     reviewRecord?.content_type === 'both'
@@ -995,6 +1094,16 @@ export const ActivityCard = ({
               itemTitle={item.title}
               onRequestRejectClose={onRequestRejectClose}
               onRequestRejectConfirm={rejectConfirmHandler}
+            />
+          ) : null}
+
+          {isRequestDeleteOpen && typeof item.requestId === 'number' && deleteConfirmHandler ? (
+            <DeleteInlinePanel
+              key={`delete-${item.requestId}-${reviewRecord?.id ?? 'none'}-${reviewRecord?.updated_at ?? 'unknown'}`}
+              requestId={item.requestId}
+              itemTitle={item.title}
+              onRequestDeleteClose={onRequestDeleteClose}
+              onRequestDeleteConfirm={deleteConfirmHandler}
             />
           ) : null}
         </div>

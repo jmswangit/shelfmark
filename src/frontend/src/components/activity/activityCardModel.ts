@@ -25,7 +25,8 @@ export type ActivityCardAction =
         | 'request-hide'
         | 'request-unhide'
         | 'request-cancel'
-        | 'request-dismiss';
+        | 'request-dismiss'
+        | 'request-delete';
       requestId: number;
     };
 
@@ -278,6 +279,7 @@ const buildActions = (item: ActivityItem, isAdmin: boolean): ActivityCardAction[
           });
         }
         actions.push({ kind: 'request-reject', requestId: item.requestId });
+        actions.push({ kind: 'request-delete', requestId: item.requestId });
         return actions;
       }
       return [{ kind: 'request-cancel', requestId: item.requestId }];
@@ -291,6 +293,7 @@ const buildActions = (item: ActivityItem, isAdmin: boolean): ActivityCardAction[
         actions.push({ kind: 'request-hide', requestId: item.requestId });
       }
       actions.push({ kind: 'request-dismiss', requestId: item.requestId });
+      actions.push({ kind: 'request-delete', requestId: item.requestId });
       return actions;
     }
 
@@ -299,7 +302,13 @@ const buildActions = (item: ActivityItem, isAdmin: boolean): ActivityCardAction[
       item.visualStatus === 'rejected' ||
       item.visualStatus === 'cancelled'
     ) {
-      return [{ kind: 'request-dismiss', requestId: item.requestId }];
+      const actions: ActivityCardAction[] = [
+        { kind: 'request-dismiss', requestId: item.requestId },
+      ];
+      if (isAdmin) {
+        actions.push({ kind: 'request-delete', requestId: item.requestId });
+      }
+      return actions;
     }
   }
 
